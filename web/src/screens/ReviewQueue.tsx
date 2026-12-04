@@ -53,6 +53,7 @@ export function ReviewQueue() {
             ) : (
                 <ClaimTable
                     claims={data.items}
+                    totalCount={data.totalCount}
                     showSubmitter
                     empty="Nothing waiting for review."
                     actions={(claim) =>

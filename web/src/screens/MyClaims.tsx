@@ -39,6 +39,7 @@ export function MyClaims() {
                 ) : (
                     <ClaimTable
                         claims={data.items}
+                        totalCount={data.totalCount}
                         empty="No claims yet."
                         actions={(claim) =>
                             claim.status === "Submitted" && (

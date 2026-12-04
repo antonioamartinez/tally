@@ -49,7 +49,7 @@ Context. Two approvers can open the same pending claim and act on it at nearly t
 
 Decision. Each claim carries a `Version` that changes on every transition and is configured as an EF Core concurrency token. A losing save becomes `claim.concurrent_update`, returned as 409.
 
-Consequences. No locks are held while a reviewer reads. The losing reviewer sees a clear message and a refreshed list. An integration test forces the race on SQLite and, in CI, on Postgres.
+Consequences. No locks are held while a reviewer reads. The losing reviewer sees a clear message and a refreshed list. An integration test forces the race through the service on SQLite and, in CI, on Postgres, and checks the losing review gets `claim.concurrent_update`. The mapping from that error to 409 is shared by every endpoint and is not tested separately for this case.
 
 ### 3. One model, a migration history per database
 
@@ -65,4 +65,4 @@ Context. The API and its OpenAPI document existed for clients other than the ser
 
 Decision. `web/` is a Vite, React and TypeScript app that uses only `/api` endpoints through a hand-written typed client. In development Vite proxies `/api`; in containers nginx serves the build and proxies `/api`, so the browser always sees one origin and the API needs no CORS policy. The bearer token stays in memory, not in browser storage.
 
-Consequences. The API contract is tested from the outside by a real client with its own lint, type check, tests and CI job. The response types in `web/src/api/types.ts` are kept in step with `Application/Contracts.cs` by hand; generating them from `/openapi/v1.json` is the next step if the API grows. Reloading the page signs the user out.
+Consequences. The client has its own lint, type check, tests and CI job, but its tests run against a fake `fetch`, so nothing in CI catches drift between the client and the real API. The response types in `web/src/api/types.ts` are kept in step with `Application/Contracts.cs` by hand. Generating them from `/openapi/v1.json`, or a smoke test of the built client against the API container, is the next step if the API grows. Reloading the page signs the user out.

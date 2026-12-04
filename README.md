@@ -12,7 +12,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 ## How it is tested
 
-`dotnet test` runs 26 unit tests on the domain rules and 22 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test forces two approvers into the same race and checks that the second gets a 409.
+`dotnet test` runs 26 unit tests on the domain rules and 23 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
@@ -92,7 +92,7 @@ The longer version of the choices above, and the reasons behind them.
 
 **Money is stored as an integer count of minor units.** 12.34 USD is stored as 1234 with the currency code beside it. That avoids floating point drift, rejects amounts with too many decimal places for the currency (JPY has none), and sums identically on SQLite, which has no real decimal type, and on Postgres.
 
-**Two approvers can't both act on the same claim.** Each claim has a version that changes on every transition and is configured as an EF Core concurrency token. If two reviewers load the same pending claim and both act, the second save fails and the API returns 409 with `claim.concurrent_update`. There is an integration test that forces this race.
+**Two approvers can't both act on the same claim.** Each claim has a version that changes on every transition and is configured as an EF Core concurrency token. If two reviewers load the same pending claim and both act, the second save fails and the API returns 409 with `claim.concurrent_update`. An integration test forces this race through the service and checks the losing review gets `claim.concurrent_update`.
 
 **Cookies for pages, bearer tokens for the API, never crossed.** The Razor Pages use a cookie (HttpOnly, SameSite Strict, antiforgery tokens on every form). Everything under `/api` requires a policy that only accepts JWT bearer tokens, so a browser that happens to hold a session cookie can't be tricked into calling the API. Passwords are hashed with ASP.NET Core's `PasswordHasher` (PBKDF2) and tokens are signed with HMAC-SHA256. The full ASP.NET Core Identity stack isn't used because two roles and a password don't need its tables and UI; in a real company the app would accept tokens from an identity provider such as Entra ID or Auth0 and drop local passwords entirely. Self-registration only ever creates employees, and the token endpoint and login page are rate limited per IP.
 
