@@ -186,6 +186,36 @@ public sealed class ClaimWorkflowTests(TallyAppFactory app) : IClassFixture<Tall
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => db.SaveChangesAsync(Ct));
     }
 
+    [Fact]
+    public async Task A_review_that_loses_the_race_returns_concurrent_update()
+    {
+        var employee = await app.ClientForAsync(await app.CreateUserAsync());
+        var firstUser = await app.CreateUserAsync(UserRole.Approver);
+        var secondUser = await app.CreateUserAsync(UserRole.Approver);
+        var first = await app.ClientForAsync(firstUser);
+        var claim = await Submit(employee);
+
+        // The second reviewer's unit of work reads the claim before the first reviewer approves it.
+        // EF Core returns the already-tracked, now stale instance when the service reads it again,
+        // so the service's own save hits the version check.
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<Tally.Web.Infrastructure.Data.TallyDbContext>();
+        await db.Claims.SingleAsync(c => c.Id == claim.Id, Ct);
+
+        await (await first.PostAsJsonAsync($"/api/claims/{claim.Id}/approve", new { }, Ct)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+
+        var service = scope.ServiceProvider.GetRequiredService<ClaimService>();
+        var second = await service.RejectAsync(
+            new Tally.Web.Infrastructure.Auth.CurrentUser(secondUser.Id, UserRole.Approver), claim.Id, "No receipt", Ct);
+
+        Assert.False(second.IsSuccess);
+        Assert.Equal("claim.concurrent_update", second.Error!.Code);
+        Assert.Equal(ErrorKind.Conflict, second.Error.Kind);
+
+        var final = await (await first.GetAsync($"/api/claims/{claim.Id}", Ct)).ReadAsync<ClaimResponse>(HttpStatusCode.OK);
+        Assert.Equal(ClaimStatus.Approved, final.Status);
+    }
+
     private async Task<ClaimResponse> Submit(
         HttpClient client, string description = "Taxi", decimal amount = 25m, ExpenseCategory category = ExpenseCategory.Travel)
     {

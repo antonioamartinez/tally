@@ -1,44 +1,60 @@
 # Tally
 
-Tally is a small expense claims app for teams. An employee submits an expense, someone with the approver role approves or rejects it, and the approved spend can be totalled by category. It has a JSON API with an OpenAPI document and a server-rendered web UI, and both sit on the same application services.
+Tally is a small expense claims system for teams. An employee submits an expense, someone with the approver role approves or rejects it, and approved spend can be totalled by category. The hard parts are the ones real approval workflows get wrong: two reviewers acting on the same claim at once, people approving their own spend, money that drifts through floating point, and a browser session being used to call the API on someone's behalf.
 
-It is built with ASP.NET Core on .NET 10 (the current LTS release), EF Core 10, SQLite for local work and PostgreSQL for anything shared.
+The core is an ASP.NET Core service on .NET 10 with EF Core 10, running on SQLite locally and PostgreSQL anywhere shared. It exposes a JSON API with an OpenAPI document and serves a Razor Pages UI from the same application services. A separate React and TypeScript client in `web/` talks to the API only, through a typed client, the way a mobile app or another team's front end would.
+
+## Design in brief
+
+Business rules live in a domain project with no dependencies. A claim changes state only through methods on the aggregate, and those return a `Result` with a stable error code instead of throwing, so every failure has a name (`claim.self_review`, `claim.concurrent_update`) that the API turns into RFC 9457 problem details and that clients branch on. Concurrent reviews are caught with an optimistic concurrency token and come back as a 409. Money is an integer count of minor units. Pages use cookies and the API accepts only bearer tokens, so the two can't be crossed.
+
+The trade-offs are deliberate. Three projects instead of a full Clean Architecture template, because the boundary that matters (rules can't reach for a database or HTTP context) is enforced by project references and more layers would add ceremony without protecting anything. Local password auth instead of ASP.NET Core Identity, because two roles don't need its tables; a real deployment would take tokens from an identity provider. A hand-written TypeScript API client instead of a generated one, because the eight calls it makes are easier to review by hand than generated code. [docs/architecture.md](docs/architecture.md) has the component diagram and the decision records, and the longer notes are further down.
+
+## How it is tested
+
+`dotnet test` runs 26 unit tests on the domain rules and 23 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
+
+The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
+
+CI fails the build on a failing test on either database, on any compiler warning (warnings are errors), on a lint, format or type error in the client, and on either Docker image failing to build.
 
 ## Running it
 
-You need the .NET 10 SDK.
+You need the .NET 10 SDK, and Node 22 for the React client.
 
 ```bash
 dotnet run --project src/Tally.Web
 ```
 
-The Development profile creates a SQLite file, applies migrations and seeds two demo users. Open http://localhost:5080 for the UI and http://localhost:5080/scalar for interactive API docs. Both demo accounts use the password `tally-demo-password`:
+The Development profile creates a SQLite file, applies migrations and seeds two demo users. Open http://localhost:5080 for the Razor Pages UI and http://localhost:5080/scalar for interactive API docs. Both demo accounts use the password `tally-demo-password`:
 
 - `employee@tally.local` submits claims
 - `approver@tally.local` reviews them
 
-To run on Postgres in containers instead:
+For the React client, with the API running:
+
+```bash
+cd web
+npm ci
+npm run dev
+```
+
+It is on http://localhost:5173 and proxies `/api` to port 5080, so the browser sees one origin and the API needs no CORS policy. `npm test`, `npm run lint` and `npm run typecheck` run its checks.
+
+To run everything on Postgres in containers instead:
 
 ```bash
 docker compose up --build
 ```
 
-The app is then on http://localhost:8080 with the same demo users. The compose file is for a laptop; its passwords and signing key are placeholders.
+The Razor Pages UI and API are on http://localhost:8080 and the React client on http://localhost:3000, served by nginx, which proxies `/api` to the app. The demo users are the same. The compose file is for a laptop; its passwords and signing key are placeholders.
 
-## Tests
-
-```bash
-dotnet test
-```
-
-That runs 26 unit tests and 22 integration tests. The integration tests start the real app in memory with `WebApplicationFactory` and talk to it over HTTP, against a real database. By default that is an in-memory SQLite database. Point them at a Postgres server and the same suite runs there, creating and dropping a throwaway database:
+To run the integration tests against your own Postgres server, which creates and drops a throwaway database:
 
 ```bash
 TALLY_TEST_POSTGRES="Host=localhost;Username=postgres;Password=postgres" \
   dotnet test --project tests/Tally.IntegrationTests
 ```
-
-CI does both on every push, then builds the Docker image.
 
 ## Using the API
 
@@ -68,7 +84,7 @@ Errors come back as RFC 9457 problem details with a stable `code` field, such as
 
 ## Design decisions
 
-The choices worth explaining, and the reasons behind them.
+The longer version of the choices above, and the reasons behind them.
 
 **Three projects, not a full Clean Architecture template.** `Tally.Domain` has the entities and rules and depends on nothing. `Tally.Web` holds the API endpoints, Razor Pages, application services and EF Core. Splitting Web into Application, Infrastructure and Api projects would add ceremony without protecting anything at this size; the boundary that matters is that business rules can't reach for a database or an HTTP context, and the domain project enforces that by having no references. If a second host appeared (a worker processing receipts, say) the services and data folders would move into their own project at that point.
 
@@ -76,7 +92,7 @@ The choices worth explaining, and the reasons behind them.
 
 **Money is stored as an integer count of minor units.** 12.34 USD is stored as 1234 with the currency code beside it. That avoids floating point drift, rejects amounts with too many decimal places for the currency (JPY has none), and sums identically on SQLite, which has no real decimal type, and on Postgres.
 
-**Two approvers can't both act on the same claim.** Each claim has a version that changes on every transition and is configured as an EF Core concurrency token. If two reviewers load the same pending claim and both act, the second save fails and the API returns 409 with `claim.concurrent_update`. There is an integration test that forces this race.
+**Two approvers can't both act on the same claim.** Each claim has a version that changes on every transition and is configured as an EF Core concurrency token. If two reviewers load the same pending claim and both act, the second save fails and the API returns 409 with `claim.concurrent_update`. An integration test forces this race through the service and checks the losing review gets `claim.concurrent_update`.
 
 **Cookies for pages, bearer tokens for the API, never crossed.** The Razor Pages use a cookie (HttpOnly, SameSite Strict, antiforgery tokens on every form). Everything under `/api` requires a policy that only accepts JWT bearer tokens, so a browser that happens to hold a session cookie can't be tricked into calling the API. Passwords are hashed with ASP.NET Core's `PasswordHasher` (PBKDF2) and tokens are signed with HMAC-SHA256. The full ASP.NET Core Identity stack isn't used because two roles and a password don't need its tables and UI; in a real company the app would accept tokens from an identity provider such as Entra ID or Auth0 and drop local passwords entirely. Self-registration only ever creates employees, and the token endpoint and login page are rate limited per IP.
 
@@ -86,7 +102,7 @@ The choices worth explaining, and the reasons behind them.
 
 **Testing against real databases, not mocks.** EF Core's in-memory provider doesn't behave like a relational database (no constraints, no concurrency tokens, different query translation), so the integration tests use real SQLite and, in CI, real Postgres. The only test double is `FakeTimeProvider`, used by the unit tests for the 90-day submission window. Time comes from `TimeProvider` everywhere, never `DateTime.Now`.
 
-**Razor Pages rather than a SPA.** The UI is four pages of forms and tables. Server rendering keeps it small, needs no JavaScript build, and calls the same `ClaimService` as the API, so the two can't drift. The API and OpenAPI document are there for a React or mobile client if one is ever needed.
+**Razor Pages for the built-in UI, and a separate React client on the API.** The server-rendered UI is four pages of forms and tables. It needs no JavaScript build and calls the same `ClaimService` as the API, so the two can't drift. The React client in `web/` exists to prove the API stands on its own: it uses nothing but the public endpoints, keeps its bearer token in memory rather than browser storage (a reload signs you out, which is the price), and maps the API's error codes to messages, such as telling an approver that someone else acted on a claim first.
 
 **Smaller choices.** Central package management keeps versions in one file. Warnings fail the build. Logging uses `[LoggerMessage]` source-generated methods, and outside Development it writes one JSON object per line for a log pipeline. IDs are UUID version 7, which sort by creation time and index well. The Docker image restores in its own layer and runs as the non-root user the .NET images provide.
 
@@ -115,4 +131,11 @@ src/
 tests/
   Tally.UnitTests/         domain rules
   Tally.IntegrationTests/  the app over HTTP against SQLite or Postgres
+web/
+  src/api/                 typed API client and the response types it returns
+  src/auth/                in-memory session and bearer token
+  src/screens/             sign-in, my claims, review queue
+  nginx/                   container config: static files plus the /api proxy
+docs/
+  architecture.md          component diagram and decision records
 ```
