@@ -14,6 +14,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    networks:
+      - tally
 
   web:
     build: .
@@ -26,6 +28,10 @@ services:
       Database__SeedDemoData: "true"
       ApiDocs__Enabled: "true"
       Jwt__SigningKey: local-compose-demo-key-not-for-real-use-0123456789
+      # Believe X-Forwarded-For only from the ui proxy, so sign-in limits are per browser, not per proxy.
+      ReverseProxy__KnownProxies__0: 172.28.0.10
+    networks:
+      - tally
     depends_on:
       db:
         condition: service_healthy
@@ -36,8 +42,17 @@ services:
       - "3000:8080"
     environment:
       TALLY_API_URL: http://web:8080
+    networks:
+      tally:
+        ipv4_address: 172.28.0.10
     depends_on:
       - web
+
+networks:
+  tally:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   pgdata:

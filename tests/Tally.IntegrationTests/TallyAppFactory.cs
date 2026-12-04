@@ -1,6 +1,9 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -42,6 +45,12 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
 
     public int LoginPermitsPerMinute { get; init; } = 10_000;
 
+    /// <summary>Addresses the app should believe X-Forwarded-For from.</summary>
+    public string[] KnownProxies { get; init; } = [];
+
+    /// <summary>Tests set this header to choose the connection's remote address.</summary>
+    public const string RemoteIpHeader = "X-Test-Remote-Ip";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -51,6 +60,14 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:SeedDemoData", "false");
         builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-0123456789abcdef");
         builder.UseSetting("RateLimiting:LoginPermitsPerMinute", LoginPermitsPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        for (var i = 0; i < KnownProxies.Length; i++)
+        {
+            builder.UseSetting($"ReverseProxy:KnownProxies:{i}", KnownProxies[i]);
+        }
+
+        // The in-memory server has no real peer address; let a test pick one, before any of the
+        // app's middleware runs.
+        builder.ConfigureServices(s => s.AddSingleton<IStartupFilter, RemoteIpFromHeader>());
     }
 
     /// <summary>Creates a user directly in the database. Approvers can't self-register, by design.</summary>
@@ -102,3 +119,20 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
 }
 
 public sealed record TestUser(Guid Id, string Email, string DisplayName, UserRole Role);
+
+internal sealed class RemoteIpFromHeader : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.Use((context, nextMiddleware) =>
+        {
+            if (context.Request.Headers.TryGetValue(TallyAppFactory.RemoteIpHeader, out var value))
+            {
+                context.Connection.RemoteIpAddress = IPAddress.Parse(value.ToString());
+            }
+
+            return nextMiddleware(context);
+        });
+        next(app);
+    };
+}

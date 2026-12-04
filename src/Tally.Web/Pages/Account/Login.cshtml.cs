@@ -10,7 +10,7 @@ using Tally.Web.Infrastructure.Auth;
 
 namespace Tally.Web.Pages.Account;
 
-[EnableRateLimiting(AuthEndpoints.LoginRateLimit)]
+[EnableRateLimiting(AuthEndpoints.AuthRateLimit)]
 public sealed class LoginModel(AuthService auth) : PageModel
 {
     [BindProperty]

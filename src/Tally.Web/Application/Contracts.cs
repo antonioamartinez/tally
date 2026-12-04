@@ -27,6 +27,8 @@ public sealed class LoginRequest
     public string Password { get; set; } = string.Empty;
 }
 
+public sealed record RegisterResponse(string Message);
+
 public sealed record TokenResponse(string AccessToken, DateTime ExpiresAtUtc, string TokenType = "Bearer");
 
 public sealed record UserResponse(Guid Id, string Email, string DisplayName, UserRole Role);
@@ -39,7 +41,8 @@ public sealed class SubmitClaimRequest
     [Required]
     public ExpenseCategory? Category { get; set; }
 
-    [Range(typeof(decimal), "0.01", "100000")]
+    // No range here: Money owns the limits (positive, precision, single-claim cap in minor
+    // units), so they hold the same for every currency and every caller.
     public decimal Amount { get; set; }
 
     [Required, StringLength(3, MinimumLength = 3)]

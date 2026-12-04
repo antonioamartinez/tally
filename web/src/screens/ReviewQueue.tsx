@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { useSession } from "../auth/session";
 import { errorMessage } from "../format";
@@ -25,8 +25,15 @@ export function ReviewQueue() {
     const [actionError, setActionError] = useState<string | null>(null);
     const [rejecting, setRejecting] = useState<string | null>(null);
     const [reason, setReason] = useState("");
+    // One review action at a time. The ref stops a second click that lands before React re-renders;
+    // the state disables the buttons so the reviewer can see the first click was taken.
+    const inFlight = useRef(false);
+    const [busy, setBusy] = useState(false);
 
     async function act(action: () => Promise<unknown>) {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setBusy(true);
         setActionError(null);
         try {
             await action();
@@ -34,6 +41,9 @@ export function ReviewQueue() {
             setReason("");
         } catch (error) {
             setActionError(describe(error));
+        } finally {
+            inFlight.current = false;
+            setBusy(false);
         }
         reload();
     }
@@ -75,7 +85,7 @@ export function ReviewQueue() {
                                         setReason(e.target.value);
                                     }}
                                 />
-                                <button type="submit" className="danger">
+                                <button type="submit" className="danger" disabled={busy}>
                                     Reject
                                 </button>
                                 <button
@@ -92,6 +102,7 @@ export function ReviewQueue() {
                             <>
                                 <button
                                     type="button"
+                                    disabled={busy}
                                     onClick={() => void act(() => api.approveClaim(claim.id))}
                                 >
                                     Approve
@@ -99,6 +110,7 @@ export function ReviewQueue() {
                                 <button
                                     type="button"
                                     className="secondary"
+                                    disabled={busy}
                                     onClick={() => {
                                         setRejecting(claim.id);
                                     }}

@@ -216,6 +216,26 @@ public sealed class ClaimWorkflowTests(TallyAppFactory app) : IClassFixture<Tall
         Assert.Equal(ClaimStatus.Approved, final.Status);
     }
 
+    [Fact]
+    public async Task The_single_claim_limit_comes_from_the_domain_for_every_currency()
+    {
+        var client = await app.ClientForAsync(await app.CreateUserAsync());
+
+        // 150,000 yen is under the domain's limit of 10,000,000 minor units, so it is accepted.
+        var yen = await client.PostAsJsonAsync("/api/claims", new
+        {
+            description = "Conference hotel",
+            category = "Travel",
+            amount = 150_000m,
+            currency = "JPY",
+            incurredOn = Today,
+        }, Ct);
+        await yen.ShouldHaveStatusAsync(HttpStatusCode.Created);
+
+        var tooMuch = await client.PostAsJsonAsync("/api/claims", NewClaim(amount: 100_000.01m), Ct);
+        await tooMuch.ShouldBeProblemAsync(HttpStatusCode.BadRequest, "money.too_large");
+    }
+
     private async Task<ClaimResponse> Submit(
         HttpClient client, string description = "Taxi", decimal amount = 25m, ExpenseCategory category = ExpenseCategory.Travel)
     {
