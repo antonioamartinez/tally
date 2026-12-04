@@ -24,28 +24,80 @@ public sealed class AuthTests(TallyAppFactory app) : IClassFixture<TallyAppFacto
 
         var registered = await client.PostAsJsonAsync(
             "/api/auth/register", new { email, displayName = "New Person", password = "a-long-enough-password" }, ct);
-        var user = await registered.ReadAsync<UserResponse>(HttpStatusCode.Created);
-        Assert.Equal(UserRole.Employee, user.Role);
+        await registered.ReadAsync<RegisterResponse>(HttpStatusCode.OK);
 
         var tokenResponse = await client.PostAsJsonAsync("/api/auth/token", new { email, password = "a-long-enough-password" }, ct);
         var token = await tokenResponse.ReadAsync<TokenResponse>(HttpStatusCode.OK);
 
         client.DefaultRequestHeaders.Authorization = new("Bearer", token.AccessToken);
         var me = await (await client.GetAsync("/api/auth/me", ct)).ReadAsync<UserResponse>(HttpStatusCode.OK);
-        Assert.Equal(user.Id, me.Id);
+        Assert.Equal(email, me.Email);
+        Assert.Equal(UserRole.Employee, me.Role);
     }
 
     [Fact]
-    public async Task Registering_the_same_email_twice_is_a_conflict()
+    public async Task Registering_a_taken_email_looks_the_same_and_changes_nothing()
     {
         var client = app.CreateClient();
         var body = new { email = $"{Guid.NewGuid():N}@example.test", displayName = "Twice", password = "a-long-enough-password" };
         var ct = TestContext.Current.CancellationToken;
 
-        await (await client.PostAsJsonAsync("/api/auth/register", body, ct)).ShouldHaveStatusAsync(HttpStatusCode.Created);
-        var second = await client.PostAsJsonAsync("/api/auth/register", body with { email = body.email.ToUpperInvariant() }, ct);
+        var first = await client.PostAsJsonAsync("/api/auth/register", body, ct);
+        var second = await client.PostAsJsonAsync(
+            "/api/auth/register", body with { email = body.email.ToUpperInvariant(), password = "a-different-long-password" }, ct);
 
-        await second.ShouldBeProblemAsync(HttpStatusCode.Conflict, "auth.email_taken");
+        // Nothing in the response tells a caller the email was already registered.
+        Assert.Equal(first.StatusCode, second.StatusCode);
+        Assert.Equal(await first.Content.ReadAsStringAsync(ct), await second.Content.ReadAsStringAsync(ct));
+
+        // And the second attempt did not take over the account.
+        var hijack = await client.PostAsJsonAsync("/api/auth/token", new { body.email, password = "a-different-long-password" }, ct);
+        await hijack.ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_credentials");
+        await (await client.PostAsJsonAsync("/api/auth/token", new { body.email, body.password }, ct)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Registration_is_rate_limited()
+    {
+        await using var limited = new TallyAppFactory { LoginPermitsPerMinute = 2 };
+        var client = limited.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 3; i++)
+        {
+            var body = new { email = $"{Guid.NewGuid():N}@example.test", displayName = "Probe", password = "a-long-enough-password" };
+            statuses.Add((await client.PostAsJsonAsync("/api/auth/register", body, ct)).StatusCode);
+        }
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.TooManyRequests], statuses);
+    }
+
+    [Fact]
+    public async Task Behind_a_known_proxy_each_client_gets_its_own_limit_and_others_cannot_spoof_one()
+    {
+        await using var limited = new TallyAppFactory { LoginPermitsPerMinute = 1, KnownProxies = ["10.0.0.5"] };
+        var ct = TestContext.Current.CancellationToken;
+
+        async Task<HttpStatusCode> SignIn(string remote, string forwardedFor)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/token")
+            {
+                Content = JsonContent.Create(new { email = "nobody@example.test", password = "whatever" }),
+            };
+            request.Headers.Add(TallyAppFactory.RemoteIpHeader, remote);
+            request.Headers.Add("X-Forwarded-For", forwardedFor);
+            return (await limited.CreateClient().SendAsync(request, ct)).StatusCode;
+        }
+
+        // Through the proxy: one client using up its limit does not lock out another.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignIn("10.0.0.5", "203.0.113.1"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await SignIn("10.0.0.5", "203.0.113.1"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignIn("10.0.0.5", "203.0.113.2"));
+
+        // A direct caller can't escape its limit by inventing X-Forwarded-For values.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignIn("198.51.100.7", "203.0.113.50"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await SignIn("198.51.100.7", "203.0.113.51"));
     }
 
     [Fact]

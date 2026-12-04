@@ -29,6 +29,8 @@ public sealed class ExpenseClaim
     public const int MaxNoteLength = 500;
     public static readonly TimeSpan SubmissionWindow = TimeSpan.FromDays(90);
 
+    private static readonly TimeSpan LatestUtcOffset = TimeSpan.FromHours(14);
+
     private ExpenseClaim() { } // EF Core
 
     public Guid Id { get; private set; }
@@ -69,7 +71,11 @@ public sealed class ExpenseClaim
 
         var now = clock.GetUtcNow().UtcDateTime;
         var today = DateOnly.FromDateTime(now);
-        if (incurredOn > today)
+
+        // Users enter dates in their own time zone. A date is only "in the future" once no time
+        // zone has reached it yet; the furthest ahead is UTC+14.
+        var latestDateAnywhere = DateOnly.FromDateTime(now.Add(LatestUtcOffset));
+        if (incurredOn > latestDateAnywhere)
         {
             return Error.Validation("claim.incurred_in_future", "An expense cannot be incurred in the future.");
         }

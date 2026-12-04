@@ -7,7 +7,8 @@ namespace Tally.Web.Api;
 
 public static class AuthEndpoints
 {
-    public const string LoginRateLimit = "login";
+    /// <summary>Per-client limit shared by sign-in and registration.</summary>
+    public const string AuthRateLimit = "auth";
 
     public static RouteGroupBuilder MapAuthEndpoints(this RouteGroupBuilder api)
     {
@@ -15,11 +16,12 @@ public static class AuthEndpoints
 
         auth.MapPost("/register", Register)
             .AllowAnonymous()
-            .WithSummary("Create an employee account");
+            .RequireRateLimiting(AuthRateLimit)
+            .WithSummary("Create an employee account. The response is the same whether or not the email is taken.");
 
         auth.MapPost("/token", IssueToken)
             .AllowAnonymous()
-            .RequireRateLimiting(LoginRateLimit)
+            .RequireRateLimiting(AuthRateLimit)
             .WithSummary("Exchange email and password for a bearer token");
 
         auth.MapGet("/me", Me)
@@ -28,17 +30,14 @@ public static class AuthEndpoints
         return api;
     }
 
-    private static async Task<Results<Created<UserResponse>, ProblemHttpResult>> Register(
+    private static async Task<Ok<RegisterResponse>> Register(
         RegisterRequest request, AuthService auth, CancellationToken ct)
     {
-        var result = await auth.RegisterAsync(request, ct);
-        if (!result.IsSuccess)
-        {
-            return result.Error!.ToProblem();
-        }
+        await auth.RegisterAsync(request, ct);
 
-        var user = result.Value;
-        return TypedResults.Created("/api/auth/me", new UserResponse(user.Id, user.Email, user.DisplayName, user.Role));
+        // Same status and body for a new and an existing email, so this endpoint can't be used
+        // to find out who has an account.
+        return TypedResults.Ok(new RegisterResponse("If that email was free, the account is ready. Sign in to continue."));
     }
 
     private static async Task<Results<Ok<TokenResponse>, ProblemHttpResult>> IssueToken(

@@ -13,19 +13,26 @@ public sealed partial class AuthService(
     private static readonly Error InvalidCredentials =
         Error.Unauthorized("auth.invalid_credentials", "Email or password is incorrect.");
 
-    public async Task<Result<User>> RegisterAsync(RegisterRequest request, CancellationToken ct)
+    /// <summary>
+    /// Creates an employee account unless the email is taken. The caller gets no signal either
+    /// way, and both paths hash the password, so registration can't be used to enumerate
+    /// accounts. Returns true when an account was created, for logging and tests only.
+    /// </summary>
+    public async Task<bool> RegisterAsync(RegisterRequest request, CancellationToken ct)
     {
         var email = User.NormalizeEmail(request.Email);
-        if (await db.Users.AnyAsync(u => u.Email == email, ct))
-        {
-            return Error.Conflict("auth.email_taken", "An account with that email already exists.");
-        }
 
         // Self-registration always creates an employee. Approvers are granted, not claimed.
         var user = User.Create(email, request.DisplayName, UserRole.Employee);
         user.SetPasswordHash(hasher.HashPassword(user, request.Password));
-        db.Users.Add(user);
 
+        if (await db.Users.AnyAsync(u => u.Email == email, ct))
+        {
+            LogRegistrationForExistingEmail(logger);
+            return false;
+        }
+
+        db.Users.Add(user);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -33,11 +40,13 @@ public sealed partial class AuthService(
         catch (DbUpdateException)
         {
             // Lost a race with a concurrent registration; the unique index is the real guard.
-            return Error.Conflict("auth.email_taken", "An account with that email already exists.");
+            db.ChangeTracker.Clear();
+            LogRegistrationForExistingEmail(logger);
+            return false;
         }
 
         LogRegistered(logger, user.Id);
-        return user;
+        return true;
     }
 
     public async Task<Result<User>> VerifyCredentialsAsync(string email, string password, CancellationToken ct)
@@ -70,6 +79,9 @@ public sealed partial class AuthService(
 
     public Task<User?> FindAsync(Guid id, CancellationToken ct) =>
         db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, ct);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Registration for an email that already has an account")]
+    private static partial void LogRegistrationForExistingEmail(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "User {UserId} registered")]
     private static partial void LogRegistered(ILogger logger, Guid userId);

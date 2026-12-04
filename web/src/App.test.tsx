@@ -73,6 +73,44 @@ describe("App", () => {
         );
     });
 
+    it("sends one approval however many times the button is clicked", async () => {
+        let approvals = 0;
+        let finish: (response: Response) => void = () => undefined;
+        const fetch = fakeFetch({
+            "POST /api/auth/token": () => json(tokenResponse),
+            "GET /api/auth/me": () => json(approver),
+            "GET /api/claims": () => json({ items: [], page: 1, pageSize: 50, totalCount: 0 }),
+            "GET /api/reviews": () =>
+                json({
+                    items: approvals ? [] : [claim()],
+                    page: 1,
+                    pageSize: 50,
+                    totalCount: approvals ? 0 : 1,
+                }),
+            "POST /api/claims/c1/approve": () => {
+                approvals++;
+                return new Promise<Response>((resolve) => {
+                    finish = resolve;
+                });
+            },
+        });
+        render(<App fetchImpl={fetch} />);
+
+        const user = await signIn("approver@tally.local");
+        await user.click(await screen.findByRole("button", { name: "Reviews" }));
+        const approve = await screen.findByRole("button", { name: "Approve" });
+        await user.click(approve);
+
+        expect(approve).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+        await user.click(approve);
+        expect(approvals).toBe(1);
+
+        finish(json(claim({ status: "Approved" })));
+        expect(await screen.findByText("Nothing waiting for review.")).toBeInTheDocument();
+        expect(approvals).toBe(1);
+    });
+
     it("requires a reason before rejecting", async () => {
         const reasons: string[] = [];
         const fetch = fakeFetch({

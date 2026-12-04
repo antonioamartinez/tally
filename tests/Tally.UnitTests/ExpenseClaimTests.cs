@@ -40,9 +40,27 @@ public sealed class ExpenseClaimTests
     }
 
     [Fact]
-    public void Submit_rejects_an_expense_dated_tomorrow()
+    public void Submit_rejects_a_date_no_time_zone_has_reached()
     {
-        var result = Submit(incurredOn: Today.AddDays(1));
+        var result = Submit(incurredOn: Today.AddDays(2));
+
+        Assert.Equal("claim.incurred_in_future", result.Error?.Code);
+    }
+
+    [Fact]
+    public void Submit_accepts_tomorrow_in_UTC_once_it_is_tomorrow_somewhere()
+    {
+        // 17:30 UTC is 07:30 the next day at UTC+14, so a user there may enter that date.
+        Assert.True(Submit(incurredOn: Today.AddDays(1)).IsSuccess);
+    }
+
+    [Fact]
+    public void Submit_rejects_tomorrow_in_UTC_before_any_time_zone_reaches_it()
+    {
+        // 09:30 UTC is 23:30 at UTC+14, so no one has reached tomorrow yet.
+        var early = new FakeTimeProvider(new DateTimeOffset(2026, 6, 15, 9, 30, 0, TimeSpan.Zero));
+        var result = ExpenseClaim.Submit(
+            _employee, "Taxi", ExpenseCategory.Travel, Money.Create(25m, "USD").Value, Today.AddDays(1), early);
 
         Assert.Equal("claim.incurred_in_future", result.Error?.Code);
     }
