@@ -26,6 +26,22 @@ public static class TallyTelemetry
 
         return error;
     }
+
+    /// <summary>
+    /// For an exception filter: records an unexpected exception on the span while it is still
+    /// open, and returns false so the exception keeps propagating with its stack intact.
+    /// </summary>
+    public static bool RecordException(this Activity? activity, Exception exception)
+    {
+        if (activity is not null)
+        {
+            activity.SetTag("error.type", exception.GetType().FullName);
+            activity.SetStatus(ActivityStatusCode.Error, exception.Message);
+            activity.AddException(exception);
+        }
+
+        return false;
+    }
 }
 
 /// <summary>Attribute names for spans and metrics. Values are kept low-cardinality on metrics.</summary>
