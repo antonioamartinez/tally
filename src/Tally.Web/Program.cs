@@ -8,6 +8,7 @@ using Tally.Web.Api;
 using Tally.Web.Application;
 using Tally.Web.Infrastructure.Auth;
 using Tally.Web.Infrastructure.Data;
+using Tally.Web.Infrastructure.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +21,7 @@ if (!builder.Environment.IsDevelopment())
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddTallyData(builder.Configuration);
 builder.Services.AddTallyAuth(builder.Configuration);
+builder.Services.AddTallyTelemetry(builder.Configuration);
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ClaimService>();
 

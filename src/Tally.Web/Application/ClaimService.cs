@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Tally.Domain;
 using Tally.Web.Infrastructure.Auth;
 using Tally.Web.Infrastructure.Data;
+using Tally.Web.Infrastructure.Telemetry;
 
 namespace Tally.Web.Application;
 
@@ -9,35 +10,47 @@ namespace Tally.Web.Application;
 /// Use cases for expense claims. Shared by the JSON API and the Razor Pages UI, so both
 /// front doors get the same rules, logging and concurrency handling.
 /// </summary>
-public sealed partial class ClaimService(TallyDbContext db, TimeProvider clock, ILogger<ClaimService> logger)
+public sealed partial class ClaimService(
+    TallyDbContext db, TimeProvider clock, TallyMetrics metrics, ILogger<ClaimService> logger)
 {
     private static readonly Error ClaimNotFound = Error.NotFound("claim.not_found", "Claim not found.");
 
     public async Task<Result<ClaimResponse>> SubmitAsync(CurrentUser user, SubmitClaimRequest request, CancellationToken ct)
     {
-        var money = Money.Create(request.Amount, request.Currency);
-        if (!money.IsSuccess)
+        using var activity = TallyTelemetry.ActivitySource.StartActivity("claim.submit");
+        try
         {
-            return money.Error!;
-        }
+            var money = Money.Create(request.Amount, request.Currency);
+            if (!money.IsSuccess)
+            {
+                return activity.RecordError(money.Error!);
+            }
 
-        var claim = ExpenseClaim.Submit(
-            user.Id,
-            request.Description,
-            request.Category ?? ExpenseCategory.Other,
-            money.Value,
-            request.IncurredOn ?? default,
-            clock);
-        if (!claim.IsSuccess)
+            var claim = ExpenseClaim.Submit(
+                user.Id,
+                request.Description,
+                request.Category ?? ExpenseCategory.Other,
+                money.Value,
+                request.IncurredOn ?? default,
+                clock);
+            if (!claim.IsSuccess)
+            {
+                return activity.RecordError(claim.Error!);
+            }
+
+            db.Claims.Add(claim.Value);
+            await db.SaveChangesAsync(ct);
+            activity?.SetTag(TallyTags.ClaimId, claim.Value.Id.ToString());
+            activity?.SetTag(TallyTags.Category, claim.Value.Category.ToString());
+            metrics.Submitted(claim.Value);
+            LogSubmitted(logger, claim.Value.Id, user.Id, claim.Value.Amount.ToString());
+
+            return await GetAsync(user, claim.Value.Id, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && activity.RecordException(ex))
         {
-            return claim.Error!;
+            throw;
         }
-
-        db.Claims.Add(claim.Value);
-        await db.SaveChangesAsync(ct);
-        LogSubmitted(logger, claim.Value.Id, user.Id, claim.Value.Amount.ToString());
-
-        return await GetAsync(user, claim.Value.Id, ct);
     }
 
     public async Task<Result<ClaimResponse>> GetAsync(CurrentUser user, Guid id, CancellationToken ct)
@@ -75,13 +88,13 @@ public sealed partial class ClaimService(TallyDbContext db, TimeProvider clock, 
     }
 
     public Task<Result<ClaimResponse>> ApproveAsync(CurrentUser reviewer, Guid id, string? note, CancellationToken ct) =>
-        TransitionAsync(reviewer, id, claim => claim.Approve(reviewer.Id, note, clock), "approved", ct);
+        TransitionAsync(reviewer, id, claim => claim.Approve(reviewer.Id, note, clock), "claim.approve", "approved", ct);
 
     public Task<Result<ClaimResponse>> RejectAsync(CurrentUser reviewer, Guid id, string reason, CancellationToken ct) =>
-        TransitionAsync(reviewer, id, claim => claim.Reject(reviewer.Id, reason, clock), "rejected", ct);
+        TransitionAsync(reviewer, id, claim => claim.Reject(reviewer.Id, reason, clock), "claim.reject", "rejected", ct);
 
     public Task<Result<ClaimResponse>> WithdrawAsync(CurrentUser user, Guid id, CancellationToken ct) =>
-        TransitionAsync(user, id, claim => claim.Withdraw(user.Id), "withdrawn", ct);
+        TransitionAsync(user, id, claim => claim.Withdraw(user.Id), "claim.withdraw", "withdrawn", ct);
 
     public async Task<IReadOnlyList<CategoryTotal>> ApprovedTotalsAsync(DateOnly from, DateOnly to, CancellationToken ct)
     {
@@ -104,35 +117,48 @@ public sealed partial class ClaimService(TallyDbContext db, TimeProvider clock, 
     }
 
     private async Task<Result<ClaimResponse>> TransitionAsync(
-        CurrentUser user, Guid id, Func<ExpenseClaim, Result> transition, string verb, CancellationToken ct)
+        CurrentUser user, Guid id, Func<ExpenseClaim, Result> transition, string operation, string verb, CancellationToken ct)
     {
-        var claim = await db.Claims.SingleOrDefaultAsync(c => c.Id == id, ct);
-        if (claim is null || (claim.SubmitterId != user.Id && !user.IsApprover))
-        {
-            return ClaimNotFound;
-        }
-
-        var result = transition(claim);
-        if (!result.IsSuccess)
-        {
-            return result.Error!;
-        }
-
+        using var activity = TallyTelemetry.ActivitySource.StartActivity(operation);
         try
         {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            // Another request changed this claim between our read and our write.
-            LogConcurrencyConflict(logger, id);
-            return Error.Conflict(
-                "claim.concurrent_update",
-                "Someone else changed this claim at the same time. Reload it and try again.");
-        }
+            activity?.SetTag(TallyTags.ClaimId, id.ToString());
 
-        LogTransitioned(logger, id, verb, user.Id);
-        return await GetAsync(user, id, ct);
+            var claim = await db.Claims.SingleOrDefaultAsync(c => c.Id == id, ct);
+            if (claim is null || (claim.SubmitterId != user.Id && !user.IsApprover))
+            {
+                return activity.RecordError(ClaimNotFound);
+            }
+
+            var result = transition(claim);
+            if (!result.IsSuccess)
+            {
+                return activity.RecordError(result.Error!);
+            }
+
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Another request changed this claim between our read and our write.
+                LogConcurrencyConflict(logger, id);
+                metrics.ConcurrentUpdate(operation);
+                return activity.RecordError(Error.Conflict(
+                    "claim.concurrent_update",
+                    "Someone else changed this claim at the same time. Reload it and try again."));
+            }
+
+            activity?.SetTag(TallyTags.Outcome, verb);
+            metrics.Decided(claim, verb);
+            LogTransitioned(logger, id, verb, user.Id);
+            return await GetAsync(user, id, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && activity.RecordException(ex))
+        {
+            throw;
+        }
     }
 
     private async Task<PagedResponse<ClaimResponse>> PageAsync(

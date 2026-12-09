@@ -1,0 +1,21 @@
+# Adds the standalone .NET Aspire dashboard and sends the app's traces and metrics to it.
+#   docker compose -f compose.yaml -f compose.observability.yaml up --build
+# Dashboard: http://localhost:18888. Laptop use only: it allows anonymous access and keeps
+# telemetry in memory.
+services:
+  web:
+    environment:
+      Telemetry__Exporter: Otlp
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://dashboard:18889
+    depends_on:
+      dashboard:
+        condition: service_started
+
+  dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5
+    ports:
+      - "127.0.0.1:18888:18888"
+    environment:
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+    networks:
+      - tally
