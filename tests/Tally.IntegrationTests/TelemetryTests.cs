@@ -71,7 +71,7 @@ public sealed class TelemetryTests(TelemetryApp fixture) : IClassFixture<Telemet
             .OfType<string>()
             .ToList();
         Assert.Contains(sql, text => text.Contains("UPDATE", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(sql, text => text.Contains(note, StringComparison.Ordinal));
+        Assert.DoesNotContain(spans.SelectMany(s => s.TagObjects), tag => tag.Value?.ToString()?.Contains(note, StringComparison.Ordinal) == true);
     }
 
     [Fact]
@@ -103,8 +103,9 @@ public sealed class TelemetryTests(TelemetryApp fixture) : IClassFixture<Telemet
         await (await client.SendAsync(Traced(HttpMethod.Get, "/health", healthTrace), Ct)).ShouldHaveStatusAsync(HttpStatusCode.OK);
         await client.SendAsync(Traced(HttpMethod.Get, "/openapi/v1.json", otherTrace), Ct);
 
-        // Once a later request's trace has arrived, the health check's would have too.
+        // Once a later request's trace has arrived, and a moment more, the health check's would have too.
         Assert.NotEmpty(await Capture.TraceAsync(otherTrace, Ct));
+        await Task.Delay(250, Ct);
         Assert.DoesNotContain(Capture.Spans.Snapshot(), s => s.TraceId == healthTrace);
     }
 

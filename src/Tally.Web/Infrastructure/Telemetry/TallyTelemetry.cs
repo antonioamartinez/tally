@@ -35,8 +35,9 @@ public static class TallyTelemetry
     {
         if (activity is not null)
         {
-            activity.SetTag("error.type", exception.GetType().FullName);
-            activity.SetStatus(ActivityStatusCode.Error, exception.Message);
+            var type = exception.GetType().FullName;
+            activity.SetTag("error.type", type);
+            activity.SetStatus(ActivityStatusCode.Error, type);
             activity.AddException(exception);
         }
 

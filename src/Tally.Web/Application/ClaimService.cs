@@ -47,7 +47,7 @@ public sealed partial class ClaimService(
 
             return await GetAsync(user, claim.Value.Id, ct);
         }
-        catch (Exception ex) when (activity.RecordException(ex))
+        catch (Exception ex) when (ex is not OperationCanceledException && activity.RecordException(ex))
         {
             throw;
         }
@@ -155,7 +155,7 @@ public sealed partial class ClaimService(
             LogTransitioned(logger, id, verb, user.Id);
             return await GetAsync(user, id, ct);
         }
-        catch (Exception ex) when (activity.RecordException(ex))
+        catch (Exception ex) when (ex is not OperationCanceledException && activity.RecordException(ex))
         {
             throw;
         }
