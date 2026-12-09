@@ -22,3 +22,11 @@ updates:
     groups:
       web:
         patterns: ["*"]
+    # Major versions of these need code or tooling changes, so they are upgraded by hand.
+    # typescript-eslint 8.74 accepts TypeScript below 6.1 only, so npm ci fails on 7, and
+    # @types/node follows the Node version CI runs (22), not the newest Node release.
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
