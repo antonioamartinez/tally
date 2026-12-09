@@ -41,7 +41,9 @@ public sealed class TelemetryTests(TelemetryApp fixture) : IClassFixture<Telemet
         var claim = await SubmitAsync(employee);
         var traceId = ActivityTraceId.CreateRandom();
 
-        var response = await approver.SendAsync(Traced(HttpMethod.Post, $"/api/claims/{claim.Id}/approve", traceId, new { note = "Fine" }), Ct);
+        const string note = "note-value-that-must-not-reach-traces";
+
+        var response = await approver.SendAsync(Traced(HttpMethod.Post, $"/api/claims/{claim.Id}/approve", traceId, new { note }), Ct);
 
         await response.ShouldHaveStatusAsync(HttpStatusCode.OK);
         var spans = await Capture.TraceAsync(traceId, Ct);
@@ -59,6 +61,17 @@ public sealed class TelemetryTests(TelemetryApp fixture) : IClassFixture<Telemet
         var queries = spans.Where(s => s.Source.Name == EfCoreSource && s.ParentSpanId == useCase.SpanId).ToList();
         Assert.True(queries.Count >= 2, $"Expected the claim's read and update under claim.approve, found {queries.Count} database spans.");
         Assert.All(queries, q => Assert.Equal(ActivityKind.Client, q.Kind));
+
+        // SQL text is recorded, parameter values are not. Every app instance alive in the test
+        // process listens to EF Core, so the text can sit on a nested duplicate of the span;
+        // look across the whole trace.
+        var sql = spans
+            .Where(s => s.Source.Name == EfCoreSource)
+            .Select(s => (s.GetTagItem("db.statement") ?? s.GetTagItem("db.query.text")) as string)
+            .OfType<string>()
+            .ToList();
+        Assert.Contains(sql, text => text.Contains("UPDATE", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(sql, text => text.Contains(note, StringComparison.Ordinal));
     }
 
     [Fact]

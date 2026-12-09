@@ -24,9 +24,14 @@ public sealed class TelemetryCapture
             var spans = Spans.Snapshot().Where(a => a.TraceId == traceId).ToList();
 
             // The server span ends last, after the response is written, so it is the signal that the trace is complete.
-            if (spans.Any(a => a.Kind == ActivityKind.Server) || DateTime.UtcNow > deadline)
+            if (spans.Any(a => a.Kind == ActivityKind.Server))
             {
                 return spans;
+            }
+
+            if (DateTime.UtcNow > deadline)
+            {
+                Assert.Fail($"No server span for trace {traceId} within 10 seconds; {spans.Count} other spans arrived.");
             }
 
             await Task.Delay(25, ct);

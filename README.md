@@ -86,7 +86,7 @@ Errors come back as RFC 9457 problem details with a stable `code` field, such as
 
 The app is instrumented with OpenTelemetry. Telemetry leaves the process only when you ask it to, so a plain `dotnet run` or `docker compose up` needs no collector.
 
-**Traces.** Every HTTP request gets a server span from the ASP.NET Core instrumentation, except `/health`, which load balancers poll often enough to drown everything else. Every SQL command EF Core sends gets a client span from the EF Core instrumentation, with the statement text and placeholders in place of parameter values. Between the two, `ClaimService` adds one span per write use case on the `Tally` source: `claim.submit`, `claim.approve`, `claim.reject` and `claim.withdraw`. A transition span carries the claim id from the start and the outcome once it succeeds; a successful submit carries the new claim's id and category. When a rule refuses the change, the span is marked as an error and tagged with the same stable code the API returns, such as `claim.self_review` or `claim.concurrent_update`. The `traceId` field in every problem details response is the request's W3C trace context (`00-<trace id>-<span id>-<flags>`), so the 32 characters after `00-` are the trace id to search for.
+**Traces.** Every HTTP request gets a server span from the ASP.NET Core instrumentation, except `/health` and paths under it, which load balancers poll often enough to drown everything else. Health checks are still counted in the HTTP metrics. Every SQL command EF Core sends gets a client span from the EF Core instrumentation, with the statement text and placeholders in place of parameter values. Between the two, `ClaimService` adds one span per write use case on the `Tally` source: `claim.submit`, `claim.approve`, `claim.reject` and `claim.withdraw`. A transition span carries the claim id from the start and the outcome once it succeeds; a successful submit carries the new claim's id and category. When a rule refuses the change, the span is marked as an error and tagged with the same stable code the API returns, such as `claim.self_review` or `claim.concurrent_update`. The `traceId` field in every problem details response is the request's W3C trace context (`00-<trace id>-<span id>-<flags>`), so the 32 characters after `00-` are the trace id to search for.
 
 **Metrics.** The `Tally` meter records four instruments:
 
@@ -102,7 +102,7 @@ The review histogram uses buckets from one minute to 30 days, since the default 
 **Exporters.** `Telemetry:Exporter` picks where spans and metrics go:
 
 - `None` (the default) exports nothing.
-- `Console` writes spans as they finish and metrics about once a minute to standard output.
+- `Console` writes spans as they finish and metrics every 10 seconds to standard output.
 - `Otlp` sends both over OTLP to the endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC on `http://localhost:4317` if unset). The other standard `OTEL_EXPORTER_OTLP_*` variables apply as well.
 
 ```bash
@@ -115,9 +115,11 @@ To browse traces and metrics in a UI, `compose.observability.yaml` adds the stan
 docker compose -f compose.yaml -f compose.observability.yaml up --build
 ```
 
-The dashboard is on http://localhost:18888. It runs with anonymous access and keeps telemetry in memory only, so it is for a laptop, like the rest of the compose file.
+The dashboard is on http://localhost:18888, from the `mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5` image. It runs with anonymous access and keeps telemetry in memory only, so it is for a laptop, like the rest of the compose file.
 
-The integration tests check the wiring with OpenTelemetry's in-memory exporter: that an approval produces a server span, a `claim.approve` span under it and the database spans under that, that a refused approval carries its error code on the span and its trace id in the response, that health checks produce no spans, and that the workflow updates each business metric.
+The packages are the OpenTelemetry SDK's hosting, ASP.NET Core instrumentation, console and OTLP exporter packages, plus `OpenTelemetry.Instrumentation.EntityFrameworkCore`, which is still a prerelease because the database semantic conventions it follows aren't stable, so its attribute names may change on upgrade. The tests also use `OpenTelemetry.Exporter.InMemory`.
+
+The integration tests check the wiring with OpenTelemetry's in-memory exporter: that an approval produces a server span, a `claim.approve` span under it and the database spans under that, with SQL text but not the review note's value, that a refused approval carries its error code on the span and its trace id in the response, that health checks produce no spans, and that the workflow updates each business metric.
 
 ## Design decisions
 

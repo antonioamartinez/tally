@@ -23,6 +23,8 @@ public static class TelemetryServiceCollectionExtensions
                     .AddSource(TallyTelemetry.SourceName)
                     // Load balancers poll /health every few seconds; those traces would drown the real ones.
                     .AddAspNetCoreInstrumentation(o => o.Filter = http => !http.Request.Path.StartsWithSegments("/health"))
+                    // Records SQL text with placeholders. Parameter values (descriptions, notes) are left
+                    // out by default; TelemetryTests checks that a review note never reaches a span.
                     .AddEntityFrameworkCoreInstrumentation();
 
                 _ = options.Exporter switch
