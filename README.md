@@ -12,7 +12,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 ## How it is tested
 
-`dotnet test` runs 28 unit tests on the domain rules and 26 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
+`dotnet test` runs 28 unit tests on the domain rules and 30 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
@@ -82,6 +82,43 @@ curl -s -X POST localhost:5080/api/claims \
 
 Errors come back as RFC 9457 problem details with a stable `code` field, such as `claim.self_review` or `claim.invalid_transition`, so a client can branch on the code instead of parsing the message.
 
+## Tracing and metrics
+
+The app is instrumented with OpenTelemetry. Telemetry leaves the process only when you ask it to, so a plain `dotnet run` or `docker compose up` needs no collector.
+
+**Traces.** Every HTTP request gets a server span from the ASP.NET Core instrumentation, except `/health`, which load balancers poll often enough to drown everything else. Every SQL command EF Core sends gets a client span from the EF Core instrumentation, with the statement text and placeholders in place of parameter values. Between the two, `ClaimService` adds one span per write use case on the `Tally` source: `claim.submit`, `claim.approve`, `claim.reject` and `claim.withdraw`. A transition span carries the claim id from the start and the outcome once it succeeds; a successful submit carries the new claim's id and category. When a rule refuses the change, the span is marked as an error and tagged with the same stable code the API returns, such as `claim.self_review` or `claim.concurrent_update`. The `traceId` field in every problem details response is the request's W3C trace context (`00-<trace id>-<span id>-<flags>`), so the 32 characters after `00-` are the trace id to search for.
+
+**Metrics.** The `Tally` meter records four instruments:
+
+| Name | Type | Attributes |
+| --- | --- | --- |
+| `tally.claims.submitted` | counter | `tally.claim.category` |
+| `tally.claims.decided` | counter | `tally.claim.outcome`: approved, rejected or withdrawn |
+| `tally.claims.concurrent_updates` | counter | `tally.claim.operation`, such as `claim.reject` |
+| `tally.claims.review.duration` | histogram, seconds from submission to approval or rejection | `tally.claim.outcome` |
+
+The review histogram uses buckets from one minute to 30 days, since the default buckets are tuned for milliseconds. Withdrawals aren't reviews and stay out of it. ASP.NET Core's built-in meters are collected too, including `http.server.request.duration`, Kestrel connections, rate limiting, authentication and authorization.
+
+**Exporters.** `Telemetry:Exporter` picks where spans and metrics go:
+
+- `None` (the default) exports nothing.
+- `Console` writes spans as they finish and metrics about once a minute to standard output.
+- `Otlp` sends both over OTLP to the endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC on `http://localhost:4317` if unset). The other standard `OTEL_EXPORTER_OTLP_*` variables apply as well.
+
+```bash
+Telemetry__Exporter=Console dotnet run --project src/Tally.Web
+```
+
+To browse traces and metrics in a UI, `compose.observability.yaml` adds the standalone .NET Aspire dashboard to the compose stack and points the app at it:
+
+```bash
+docker compose -f compose.yaml -f compose.observability.yaml up --build
+```
+
+The dashboard is on http://localhost:18888. It runs with anonymous access and keeps telemetry in memory only, so it is for a laptop, like the rest of the compose file.
+
+The integration tests check the wiring with OpenTelemetry's in-memory exporter: that an approval produces a server span, a `claim.approve` span under it and the database spans under that, that a refused approval carries its error code on the span and its trace id in the response, that health checks produce no spans, and that the workflow updates each business metric.
+
 ## Design decisions
 
 The longer version of the choices above, and the reasons behind them.
@@ -127,6 +164,7 @@ src/
     Application/           ClaimService, AuthService, request and response types
     Infrastructure/Auth/   cookie and JWT setup, token issuing, policies
     Infrastructure/Data/   DbContext, provider subclasses, migrations, startup migration and seeding
+    Infrastructure/Telemetry/  OpenTelemetry setup, the Tally trace source and business metrics
     Pages/                 Razor Pages UI
 tests/
   Tally.UnitTests/         domain rules

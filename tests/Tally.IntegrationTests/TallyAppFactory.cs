@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using Tally.Domain;
 using Tally.Web.Application;
 using Tally.Web.Infrastructure.Data;
@@ -48,6 +50,9 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
     /// <summary>Addresses the app should believe X-Forwarded-For from.</summary>
     public string[] KnownProxies { get; init; } = [];
 
+    /// <summary>When set, spans and metrics are also kept in memory for tests to inspect.</summary>
+    public TelemetryCapture? Telemetry { get; init; }
+
     /// <summary>Tests set this header to choose the connection's remote address.</summary>
     public const string RemoteIpHeader = "X-Test-Remote-Ip";
 
@@ -68,6 +73,13 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
         // The in-memory server has no real peer address; let a test pick one, before any of the
         // app's middleware runs.
         builder.ConfigureServices(s => s.AddSingleton<IStartupFilter, RemoteIpFromHeader>());
+
+        if (Telemetry is { } telemetry)
+        {
+            builder.ConfigureServices(s => s
+                .ConfigureOpenTelemetryTracerProvider(t => t.AddInMemoryExporter(telemetry.Spans))
+                .ConfigureOpenTelemetryMeterProvider(m => m.AddInMemoryExporter(telemetry.Metrics)));
+        }
     }
 
     /// <summary>Creates a user directly in the database. Approvers can't self-register, by design.</summary>

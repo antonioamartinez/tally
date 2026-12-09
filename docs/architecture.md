@@ -66,3 +66,11 @@ Context. The API and its OpenAPI document existed for clients other than the ser
 Decision. `web/` is a Vite, React and TypeScript app that uses only `/api` endpoints through a hand-written typed client. In development Vite proxies `/api`; in containers nginx serves the build and proxies `/api`, so the browser always sees one origin and the API needs no CORS policy. The bearer token stays in memory, not in browser storage.
 
 Consequences. The client has its own lint, type check, tests and CI job, but its tests run against a fake `fetch`, so nothing in CI catches drift between the client and the real API. The response types in `web/src/api/types.ts` are kept in step with `Application/Contracts.cs` by hand. Generating them from `/openapi/v1.json`, or a smoke test of the built client against the API container, is the next step if the API grows. Reloading the page signs the user out.
+
+### 5. OpenTelemetry, off by default
+
+Context. Logs say what happened to one claim, but not where a slow request spent its time or how long reviews take across the team. The app should be observable with the usual tools without forcing anyone who clones it to run a collector.
+
+Decision. The app uses the OpenTelemetry SDK with the ASP.NET Core and EF Core instrumentation libraries, plus its own `Tally` trace source and meter for the claim use cases and business metrics. `Telemetry:Exporter` chooses `None`, `Console` or `Otlp`, and defaults to `None`. Domain error codes go on spans as `error.type` and `tally.error.code`, the same codes the API returns.
+
+Consequences. Request, use case and SQL spans line up in one trace, and the problem details `traceId` leads straight to it. The EF Core instrumentation package is still a beta, because the database semantic conventions it follows aren't stable yet, so its attribute names may change on upgrade. SQL text is recorded with placeholders and parameter values are left out. Spans are created even when nothing exports them, a small cost accepted so tests and the default setup run the same code.
