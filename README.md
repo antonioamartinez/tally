@@ -117,6 +117,16 @@ docker compose -f compose.yaml -f compose.observability.yaml up --build
 
 The dashboard is on http://localhost:18888, from the `mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5` image. It runs with anonymous access and keeps telemetry in memory only, so it is for a laptop, like the rest of the compose file.
 
+To keep telemetry somewhere that lasts, `compose.grafana.yaml` sends it to Grafana Cloud instead. The free tier keeps both for 14 days. In the Grafana Cloud portal, open the stack's OpenTelemetry card, generate a token, and note the OTLP endpoint (it ends in `/otlp`) and the instance ID. Then:
+
+```bash
+export GRAFANA_OTLP_ENDPOINT=https://otlp-gateway-<zone>.grafana.net/otlp
+export GRAFANA_OTLP_AUTH=$(printf '%s:%s' "<instance id>" "<token>" | base64 | tr -d '\n')
+docker compose -f compose.yaml -f compose.grafana.yaml up --build
+```
+
+The app uses OTLP over HTTP here, and the exporter adds `/v1/traces` and `/v1/metrics` to the endpoint itself. `GRAFANA_OTLP_AUTH` is as secret as the token, so keep it in the shell or a secret store, not in a committed file. Traces show up under Explore with the Tempo data source and metrics under Prometheus, with `service.name` set to the app's name.
+
 The packages are the OpenTelemetry SDK's hosting, ASP.NET Core instrumentation, console and OTLP exporter packages, plus `OpenTelemetry.Instrumentation.EntityFrameworkCore`, which is still a prerelease because the database semantic conventions it follows aren't stable, so its attribute names may change on upgrade. The tests also use `OpenTelemetry.Exporter.InMemory`.
 
 The integration tests check the wiring with OpenTelemetry's in-memory exporter: that an approval produces a server span, a `claim.approve` span under it and the database spans under that, with SQL text but not the review note's value, that a refused approval carries its error code on the span and its trace id in the response, that health checks produce no spans, and that the workflow updates each business metric.
