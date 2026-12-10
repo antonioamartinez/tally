@@ -68,9 +68,9 @@ The PostgreSQL server bills for every hour it exists, whether or not anyone uses
   }
   ```
 
-- **Some versions aren't watched by Dependabot.** It updates the azurerm and random providers, but the collector image tag in `app.tf`, the TFLint ruleset version in `.tflint.hcl` and the Terraform and TFLint versions in CI are bumped by hand.
+- **Some versions aren't watched by Dependabot.** It raises the azurerm and random version constraints when a new major version comes out; newer releases inside the constraints are picked up by `terraform init`. The collector image tag in `app.tf` and CI, the TFLint ruleset version in `.tflint.hcl` and the Terraform and TFLint versions in CI are bumped by hand.
 - **The provider lock file isn't committed.** The first `terraform init` writes `.terraform.lock.hcl`; committing it pins the exact provider builds.
 
 ## Checks
 
-CI runs `terraform fmt -check`, `terraform init -backend=false`, `terraform validate` and TFLint with the AzureRM ruleset on this folder. The ruleset's check for `prevent_destroy` on the database is turned off in `.tflint.hcl`, because this environment is meant to be destroyed when you're done with it. None of them need Azure credentials, and none of them create anything. They catch syntax, schema and invalid-value errors, not problems that only Azure reports at apply time.
+CI runs `terraform fmt -check`, `terraform init -backend=false`, `terraform validate` and TFLint with the AzureRM ruleset on this folder, and checks `otel-collector.yaml` with the collector image's own `validate` command. The ruleset's check for `prevent_destroy` on the database is turned off in `.tflint.hcl`, because this environment is meant to be destroyed when you're done with it. None of them need Azure credentials, and none of them create anything. They catch syntax, schema and invalid-value errors, not problems that only Azure reports at apply time.

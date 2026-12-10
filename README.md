@@ -16,7 +16,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
-CI fails the build on a failing test on either database, on any compiler warning (warnings are errors), on a lint, format or type error in the client, on either Docker image failing to build, and on a format, validation or TFLint error in the Terraform.
+CI fails the build on a failing test on either database, on any compiler warning (warnings are errors), on a lint, format or type error in the client, on either Docker image failing to build, and on a format, validation or TFLint error in the Terraform or an invalid collector config.
 
 ## Running it
 
@@ -58,7 +58,7 @@ TALLY_TEST_POSTGRES="Host=localhost;Username=postgres;Password=postgres" \
 
 ## Deploying to Azure
 
-`infra/azure` is a Terraform configuration that runs the app on Azure Container Apps, with PostgreSQL Flexible Server on a private network, the image in a container registry pulled with a managed identity, and an OpenTelemetry Collector sidecar sending traces and metrics to Application Insights. CI checks it with `terraform fmt`, `terraform validate` and TFLint, which need no Azure credentials; nothing applies it automatically. [infra/azure/README.md](infra/azure/README.md) has the steps, what it costs and the known gaps, including that the React client isn't deployed yet.
+`infra/azure` is a Terraform configuration that runs the app on Azure Container Apps, with PostgreSQL Flexible Server on a private network, the image in a container registry pulled with a managed identity, and an OpenTelemetry Collector sidecar sending traces and metrics to Application Insights. CI checks it with `terraform fmt`, `terraform validate`, TFLint and the collector's own config check, none of which need Azure credentials; nothing applies it automatically. [infra/azure/README.md](infra/azure/README.md) has the steps, what it costs and the known gaps, including that the React client isn't deployed yet.
 
 ## Using the API
 
