@@ -58,7 +58,7 @@ TALLY_TEST_POSTGRES="Host=localhost;Username=postgres;Password=postgres" \
 
 ## Deploying to Azure
 
-`infra/azure` is a Terraform configuration that runs the app on Azure Container Apps, with PostgreSQL Flexible Server on a private network, the image in a container registry pulled with a managed identity, and an OpenTelemetry Collector sidecar sending traces and metrics to Application Insights. CI checks it with `terraform fmt`, `terraform validate`, TFLint and the collector's own config check, none of which need Azure credentials; nothing applies it automatically. [infra/azure/README.md](infra/azure/README.md) has the steps, what it costs and the known gaps, including that the React client isn't deployed yet.
+`infra/azure` is a Terraform configuration that runs the app on Azure Container Apps, with PostgreSQL Flexible Server on a private network, the image in a container registry pulled with a managed identity, and an OpenTelemetry Collector sidecar sending traces, metrics and logs to Application Insights. CI checks it with `terraform fmt`, `terraform validate`, TFLint and the collector's own config check, none of which need Azure credentials; nothing applies it automatically. [infra/azure/README.md](infra/azure/README.md) has the steps, what it costs and the known gaps, including that the React client isn't deployed yet.
 
 ## Using the API
 

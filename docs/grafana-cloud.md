@@ -22,6 +22,8 @@ If you make the access policy yourself instead, give it `metrics:write`, `logs:w
 To build the header by hand, it is `Authorization=Basic%20` followed by the base64 of `<instance id>:<token>`.
 
 ```bash
+read -rs GRAFANA_TOKEN   # paste the token; keeps it out of shell history
+GRAFANA_INSTANCE_ID=<instance id>
 printf 'Authorization=Basic%%20%s\n' "$(printf '%s:%s' "$GRAFANA_INSTANCE_ID" "$GRAFANA_TOKEN" | base64 | tr -d '\n')"
 ```
 
@@ -43,7 +45,7 @@ GRAFANA_OTLP_HEADERS=Authorization=Basic%20<base64>
 
 If the value Grafana showed has a plain space after `Basic`, write it as `%20` here, so the file needs no quotes.
 
-They aren't the standard `OTEL_EXPORTER_OTLP_*` names on purpose: Docker Compose reads those for its own tracing, so exporting them in your shell would send Compose's traces, with your token, to Grafana too.
+They aren't the standard `OTEL_EXPORTER_OTLP_*` names on purpose: Docker Compose reads those for its own tracing, so exporting them in your shell would hand your token to Compose's own exporter too.
 
 Then add `compose.grafana.yaml` to the compose stack:
 
