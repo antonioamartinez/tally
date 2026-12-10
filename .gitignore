@@ -10,5 +10,13 @@ obj/
 TestResults/
 coverage/
 
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
+
 # Local secrets for compose overlays such as compose.grafana.yaml
 .env

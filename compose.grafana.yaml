@@ -1,13 +1,11 @@
-# Sends the app's traces and metrics to Grafana Cloud over OTLP instead of a local dashboard.
-#   export GRAFANA_OTLP_ENDPOINT=https://otlp-gateway-<zone>.grafana.net/otlp
-#   read -rs GRAFANA_TOKEN
-#   export GRAFANA_OTLP_AUTH=$(printf '%s:%s' "<instance id>" "$GRAFANA_TOKEN" | base64 | tr -d '\n')
+# Sends the app's traces, metrics and logs to Grafana Cloud over OTLP.
 #   docker compose -f compose.yaml -f compose.grafana.yaml up --build
-# The endpoint, instance ID and token come from the OpenTelemetry card in the Grafana Cloud portal. Keep them out of git.
+# Reads OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS from your shell; see
+# docs/grafana-cloud.md. The header holds your Grafana token, so never commit it.
 services:
   web:
     environment:
       Telemetry__Exporter: Otlp
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${GRAFANA_OTLP_ENDPOINT:?set GRAFANA_OTLP_ENDPOINT to the Grafana Cloud OTLP endpoint}
-      OTEL_EXPORTER_OTLP_HEADERS: Authorization=Basic ${GRAFANA_OTLP_AUTH:?set GRAFANA_OTLP_AUTH to base64 of instance id and token}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?set it from your Grafana Cloud stack, see docs/grafana-cloud.md}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:?set it from your Grafana Cloud stack, see docs/grafana-cloud.md}
