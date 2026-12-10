@@ -72,4 +72,4 @@ The PostgreSQL server bills for every hour it exists, whether or not anyone uses
 
 ## Checks
 
-CI runs `terraform fmt -check`, `terraform init -backend=false`, `terraform validate` and TFLint with the AzureRM ruleset on this folder. None of them need Azure credentials, and none of them create anything. They catch syntax, schema and invalid-value errors, not problems that only Azure reports at apply time.
+CI runs `terraform fmt -check`, `terraform init -backend=false`, `terraform validate` and TFLint with the AzureRM ruleset on this folder. The ruleset's check for `prevent_destroy` on the database is turned off in `.tflint.hcl`, because this environment is meant to be destroyed when you're done with it. None of them need Azure credentials, and none of them create anything. They catch syntax, schema and invalid-value errors, not problems that only Azure reports at apply time.
