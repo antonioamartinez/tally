@@ -16,7 +16,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
-CI fails the build on a failing test on either database, on any compiler warning (warnings are errors), on a lint, format or type error in the client, and on either Docker image failing to build.
+CI fails the build on a failing test on either database, on any compiler warning (warnings are errors), on a lint, format or type error in the client, on either Docker image failing to build, and on a format, validation or TFLint error in the Terraform.
 
 ## Running it
 
@@ -55,6 +55,10 @@ To run the integration tests against your own Postgres server, which creates and
 TALLY_TEST_POSTGRES="Host=localhost;Username=postgres;Password=postgres" \
   dotnet test --project tests/Tally.IntegrationTests
 ```
+
+## Deploying to Azure
+
+`infra/azure` is a Terraform configuration that runs the app on Azure Container Apps, with PostgreSQL Flexible Server on a private network, the image in a container registry pulled with a managed identity, and an OpenTelemetry Collector sidecar sending traces and metrics to Application Insights. CI checks it with `terraform fmt`, `terraform validate` and TFLint, which need no Azure credentials; nothing applies it automatically. [infra/azure/README.md](infra/azure/README.md) has the steps, what it costs and the known gaps, including that the React client isn't deployed yet.
 
 ## Using the API
 
@@ -176,6 +180,8 @@ web/
   src/auth/                in-memory session and bearer token
   src/screens/             sign-in, my claims, review queue
   nginx/                   container config: static files plus the /api proxy
+infra/
+  azure/                   Terraform for Azure Container Apps, PostgreSQL and Application Insights
 docs/
   architecture.md          component diagram and decision records
 ```
