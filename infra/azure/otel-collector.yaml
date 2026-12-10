@@ -1,5 +1,5 @@
 # OpenTelemetry Collector config for the sidecar in app.tf. The app sends OTLP over gRPC to
-# localhost:4317 and the collector forwards traces and metrics to Application Insights.
+# localhost:4317 and the collector forwards traces, metrics and logs to Application Insights.
 receivers:
   otlp:
     protocols:
@@ -22,4 +22,7 @@ service:
     metrics:
       receivers: [otlp]
       processors: [cumulative_to_delta]
+      exporters: [azure_monitor]
+    logs:
+      receivers: [otlp]
       exporters: [azure_monitor]

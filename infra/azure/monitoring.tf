@@ -7,7 +7,7 @@ resource "azurerm_log_analytics_workspace" "tally" {
   retention_in_days   = 30
 }
 
-# Traces and metrics reach Application Insights through the collector sidecar in app.tf.
+# Traces, metrics and OTLP logs reach Application Insights through the collector sidecar in app.tf.
 resource "azurerm_application_insights" "tally" {
   name                = "appi-${local.name}"
   location            = azurerm_resource_group.tally.location

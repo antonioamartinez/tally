@@ -22,52 +22,61 @@ If you make the access policy yourself instead, give it `metrics:write`, `logs:w
 To build the header by hand, it is `Authorization=Basic%20` followed by the base64 of `<instance id>:<token>`.
 
 ```bash
-export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic%20$(printf '%s:%s' "$GRAFANA_INSTANCE_ID" "$GRAFANA_TOKEN" | base64 | tr -d '\n')"
+read -rs GRAFANA_TOKEN   # paste the token; keeps it out of shell history
+GRAFANA_INSTANCE_ID=<instance id>
+printf 'Authorization=Basic%%20%s\n' "$(printf '%s:%s' "$GRAFANA_INSTANCE_ID" "$GRAFANA_TOKEN" | base64 | tr -d '\n')"
 ```
 
 ```powershell
-$env:OTEL_EXPORTER_OTLP_HEADERS = "Authorization=Basic%20" + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${env:GRAFANA_INSTANCE_ID}:${env:GRAFANA_TOKEN}"))
+"Authorization=Basic%20" + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${env:GRAFANA_INSTANCE_ID}:${env:GRAFANA_TOKEN}"))
 ```
 
 The `tr -d '\n'` matters: `base64` ends its output with a newline, and a newline in the header breaks authentication. `%20` is the space after `Basic`, written the way the OTLP spec wants header values encoded; the .NET exporter decodes it. Base64 is not encryption, so treat the header like the token itself.
 
 ## 3. Run the app
 
-With both variables exported in your shell, add `compose.grafana.yaml` to the compose stack:
+Put the two values in a file outside the repository, under these names:
 
 ```bash
-export OTEL_EXPORTER_OTLP_ENDPOINT="https://otlp-gateway-prod-<region>.grafana.net/otlp"
-export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic%20<base64>"
-docker compose -f compose.yaml -f compose.grafana.yaml up --build
+# ~/.config/tally/grafana.env
+GRAFANA_OTLP_ENDPOINT=https://otlp-gateway-prod-<region>.grafana.net/otlp
+GRAFANA_OTLP_HEADERS=Authorization=Basic%20<base64>
 ```
 
-The override turns on the OTLP exporter and sets `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, since the gateway takes OTLP over HTTP and the .NET exporter defaults to gRPC. Compose refuses to start if either variable is missing.
+If the value Grafana showed has a plain space after `Basic`, write it as `%20` here, so the file needs no quotes.
 
-Keep the two values out of the repository. Compose also reads a `.env` file in the repository root, and that file isn't git-ignored, so keep them in your shell or in a file outside the repository passed with `--env-file`:
+They aren't the standard `OTEL_EXPORTER_OTLP_*` names on purpose: Docker Compose reads those for its own tracing, so exporting them in your shell would hand your token to Compose's own exporter too.
+
+Then add `compose.grafana.yaml` to the compose stack:
 
 ```bash
 docker compose --env-file ~/.config/tally/grafana.env -f compose.yaml -f compose.grafana.yaml up --build
 ```
 
-Without Docker, set the same variables plus the exporter and protocol:
+The override turns on the OTLP exporter, maps the two values onto the standard OpenTelemetry variables inside the container and sets `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, since the gateway takes OTLP over HTTP and the .NET exporter defaults to gRPC. Compose refuses to start if either value is missing. Exporting the two `GRAFANA_` variables in your shell works too, and so does a `.env` file in the repository root, which Compose reads on its own and git ignores.
+
+Without Docker, set the standard variables for the one command:
 
 ```bash
-Telemetry__Exporter=Otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf dotnet run --project src/Tally.Web
+set -a; . ~/.config/tally/grafana.env; set +a
+Telemetry__Exporter=Otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  OTEL_EXPORTER_OTLP_ENDPOINT="$GRAFANA_OTLP_ENDPOINT" OTEL_EXPORTER_OTLP_HEADERS="$GRAFANA_OTLP_HEADERS" \
+  dotnet run --project src/Tally.Web
 ```
 
-With `OTEL_EXPORTER_OTLP_ENDPOINT` set to the base URL ending in `/otlp`, the exporter adds `/v1/traces`, `/v1/metrics` and `/v1/logs` itself. Metrics go out every 60 seconds by default, so give them a minute before you look.
+With the endpoint set to the base URL ending in `/otlp`, the exporter adds `/v1/traces`, `/v1/metrics` and `/v1/logs` itself. Metrics go out every 60 seconds by default, so give them a minute before you look.
 
 ## 4. Find the data
 
-Sign in as `employee@tally.local` and submit a claim, then as `approver@tally.local` and approve it (both use `tally-demo-password`), then open your Grafana and go to **Explore**:
+Open the app (http://localhost:3000 under compose, http://localhost:5080 with `dotnet run`), sign in as `employee@tally.local` and submit a claim, then as `approver@tally.local` and approve it (both use `tally-demo-password`), then open your Grafana and go to **Explore**:
 
 - **Traces:** pick the traces data source and run `{resource.service.name="tally"}`. An approval shows the server span, the `claim.approve` span and the SQL spans under it. To find the trace behind an error, take the 32 characters after `00-` in the problem details `traceId`.
 - **Logs:** pick the logs data source and run `{service_name="tally"}`. Logs written during a request carry its trace id and span id, so a log line leads back to its trace.
-- **Metrics:** pick the Prometheus data source and search for `tally_claims`. Prometheus names replace the dots with underscores, so `tally.claims.submitted` shows up under `tally_claims_submitted`, and ASP.NET Core's request metrics are under `http_server_request_duration`.
+- **Metrics:** pick the Prometheus data source and search for `tally_claims`. Prometheus names replace the dots with underscores and add unit suffixes, so `tally.claims.submitted` becomes `tally_claims_submitted_total` and ASP.NET Core's request duration becomes `http_server_request_duration_seconds`.
 
 ## Pointing the Azure collector at Grafana
 
-The Azure deployment runs an OpenTelemetry Collector sidecar that forwards to Application Insights. To send to Grafana Cloud from there as well, the collector config would gain a `basicauth` extension and an `otlphttp` exporter, with the instance ID and token coming from Container Apps secrets rather than the file:
+The Azure deployment in `infra/azure` runs an OpenTelemetry Collector sidecar that forwards to Application Insights. To send to Grafana Cloud from there as well, `otel-collector.yaml` would gain a `basicauth` extension and an `otlphttp` exporter, with the instance ID and token coming from Container Apps secrets rather than the file:
 
 ```yaml
 extensions:
@@ -83,4 +92,4 @@ exporters:
       authenticator: basicauth/grafana
 ```
 
-Then add `basicauth/grafana` to `service.extensions` and `otlphttp/grafana` to each pipeline's exporters. The app now sends logs over OTLP too, so that collector also wants a `logs` pipeline.
+Then add `basicauth/grafana` to `service.extensions` and `otlphttp/grafana` to each pipeline's exporters.
