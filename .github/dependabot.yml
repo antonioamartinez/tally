@@ -15,6 +15,13 @@ updates:
     groups:
       nuget:
         patterns: ["*"]
+  - package-ecosystem: terraform
+    directory: "/infra/azure"
+    schedule:
+      interval: weekly
+    groups:
+      terraform:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: "/web"
     schedule:

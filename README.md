@@ -16,7 +16,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
-CI fails the build on a failing test on either database, on any compiler warning (warnings are errors), on a lint, format or type error in the client, and on either Docker image failing to build.
+CI fails the build on a failing test on either database, on any compiler warning (warnings are errors), on a lint, format or type error in the client, on either Docker image failing to build, and on a format, validation or TFLint error in the Terraform or an invalid collector config.
 
 ## Running it
 
@@ -55,6 +55,10 @@ To run the integration tests against your own Postgres server, which creates and
 TALLY_TEST_POSTGRES="Host=localhost;Username=postgres;Password=postgres" \
   dotnet test --project tests/Tally.IntegrationTests
 ```
+
+## Deploying to Azure
+
+`infra/azure` is a Terraform configuration that runs the app on Azure Container Apps, with PostgreSQL Flexible Server on a private network, the image in a container registry pulled with a managed identity, and an OpenTelemetry Collector sidecar sending traces and metrics to Application Insights. CI checks it with `terraform fmt`, `terraform validate`, TFLint and the collector's own config check, none of which need Azure credentials; nothing applies it automatically. [infra/azure/README.md](infra/azure/README.md) has the steps, what it costs and the known gaps, including that the React client isn't deployed yet.
 
 ## Using the API
 
@@ -135,7 +139,7 @@ The longer version of the choices above, and the reasons behind them.
 
 **Cookies for pages, bearer tokens for the API, never crossed.** The Razor Pages use a cookie (HttpOnly, SameSite Strict, antiforgery tokens on every form). Everything under `/api` requires a policy that only accepts JWT bearer tokens, so a browser that happens to hold a session cookie can't be tricked into calling the API. Passwords are hashed with ASP.NET Core's `PasswordHasher` (PBKDF2) and tokens are signed with HMAC-SHA256. The full ASP.NET Core Identity stack isn't used because two roles and a password don't need its tables and UI; in a real company the app would accept tokens from an identity provider such as Entra ID or Auth0 and drop local passwords entirely. Self-registration only ever creates employees and answers the same way whether or not the email was already taken, so it can't be used to find out who has an account. Registration, the token endpoint and the login page share one rate limit per client address. Behind a reverse proxy that address comes from X-Forwarded-For, believed only from the proxies listed in `ReverseProxy:KnownProxies`, so one busy client can't lock everyone out and a direct caller can't invent a new address to dodge the limit.
 
-**Provider-neutral data access with a migration history per provider.** Services depend on an abstract `TallyDbContext`. `SqliteTallyDbContext` and `PostgresTallyDbContext` are empty subclasses that exist so each provider keeps its own migrations, which is one of the two approaches the EF Core docs describe for targeting more than one database with one model. Configuration picks the provider. Migrations can be applied at startup for local runs and demos; in production they would run as a deploy step (an EF migration bundle) so several instances don't race to migrate.
+**Provider-neutral data access with a migration history per provider.** Services depend on an abstract `TallyDbContext`. `SqliteTallyDbContext` and `PostgresTallyDbContext` are empty subclasses that exist so each provider keeps its own migrations, which is one of the two approaches the EF Core docs describe for targeting more than one database with one model. Configuration picks the provider. Migrations can be applied at startup for local runs and demos; in production they would run as a deploy step (an EF migration bundle), so the running app needs no rights to change the schema and a failed migration fails the deploy rather than the app's startup. EF Core takes a lock while migrating, so instances starting together don't corrupt the schema either way.
 
 **State that has to outlive a container lives in the database.** ASP.NET Core signs cookies and antiforgery tokens with data protection keys, which by default sit in the container's file system and vanish on redeploy, signing everyone out. Here they are stored in the database, so a container restart doesn't sign anyone out and more than one instance can share the keys.
 
@@ -176,6 +180,8 @@ web/
   src/auth/                in-memory session and bearer token
   src/screens/             sign-in, my claims, review queue
   nginx/                   container config: static files plus the /api proxy
+infra/
+  azure/                   Terraform for Azure Container Apps, PostgreSQL and Application Insights
 docs/
   architecture.md          component diagram and decision records
 ```

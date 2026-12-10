@@ -9,3 +9,11 @@ obj/
 *.db-wal
 TestResults/
 coverage/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
