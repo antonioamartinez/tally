@@ -34,7 +34,8 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer<BearerSecuritySchemeTr
 // Behind a reverse proxy every request arrives from the proxy's address over plain HTTP, so the
 // app reads the client address from X-Forwarded-For (for per-client limits) and the original
 // scheme from X-Forwarded-Proto (so the sign-in cookie is marked Secure and HSTS is sent when
-// the browser used HTTPS). Only listed proxies, or proxies inside listed address ranges, are
+// the browser used HTTPS). With the default ForwardLimit of 1 only the last entry of each header
+// is read. Only listed proxies, or proxies inside listed address ranges, are
 // believed; anyone else sending these headers is ignored, so a direct caller can't pick its own
 // rate-limit bucket or claim HTTPS.
 builder.Services.Configure<ForwardedHeadersOptions>(o =>

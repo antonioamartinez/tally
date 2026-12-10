@@ -47,7 +47,7 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
 
     public int LoginPermitsPerMinute { get; init; } = 10_000;
 
-    /// <summary>Addresses the app should believe X-Forwarded-For from.</summary>
+    /// <summary>Addresses the app should believe forwarded headers from.</summary>
     public string[] KnownProxies { get; init; } = [];
 
     /// <summary>Address ranges (CIDR) the app should believe forwarded headers from.</summary>
