@@ -37,7 +37,7 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer<BearerSecuritySchemeTr
 // the browser used HTTPS). With the default ForwardLimit of 1 only the last entry of each header
 // is read. Only listed proxies, or proxies inside listed address ranges, are
 // believed; anyone else sending these headers is ignored, so a direct caller can't pick its own
-// rate-limit bucket or claim HTTPS.
+// rate-limit bucket or claim HTTPS, as long as the listed addresses cover only the proxy.
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;

@@ -105,11 +105,11 @@ public sealed class AuthTests(TallyAppFactory app) : IClassFixture<TallyAppFacto
     [Theory]
     [InlineData("10.0.0.7", true)]
     [InlineData("198.51.100.7", false)]
-    public async Task Sign_in_cookie_is_Secure_and_HSTS_sent_only_when_a_trusted_proxy_says_the_browser_used_https(string remote, bool secure)
+    public async Task Https_claimed_by_a_proxy_marks_the_cookie_Secure_and_sends_HSTS_only_if_the_proxy_is_trusted(string remote, bool secure)
     {
         await using var proxied = new TallyAppFactory { KnownNetworks = ["10.0.0.0/24"] };
         var user = await proxied.CreateUserAsync();
-        var client = proxied.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var client = proxied.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         var ct = TestContext.Current.CancellationToken;
 
         using var page = await client.GetAsync("/Account/Login", ct);
