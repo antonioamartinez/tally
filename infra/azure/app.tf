@@ -125,6 +125,7 @@ resource "azurerm_container_app" "tally" {
         port                    = 8080
         path                    = "/health"
         interval_seconds        = 10
+        timeout                 = 3
         failure_count_threshold = 10
       }
 
@@ -134,6 +135,7 @@ resource "azurerm_container_app" "tally" {
         transport = "HTTP"
         port      = 8080
         path      = "/health"
+        timeout   = 3
       }
 
       liveness_probe {

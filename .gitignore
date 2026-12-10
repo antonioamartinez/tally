@@ -15,4 +15,5 @@ coverage/
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfplan
 crash.log

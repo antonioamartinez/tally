@@ -1,7 +1,11 @@
-# Alphanumeric only, so it can go into a connection string without quoting.
+# Alphanumeric only, so it can go into a connection string without quoting. Azure requires three
+# of the four character kinds, so make sure upper, lower and digits all appear.
 resource "random_password" "postgres" {
-  length  = 32
-  special = false
+  length      = 32
+  special     = false
+  min_upper   = 1
+  min_lower   = 1
+  min_numeric = 1
 }
 
 resource "azurerm_postgresql_flexible_server" "tally" {

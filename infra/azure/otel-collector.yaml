@@ -6,6 +6,10 @@ receivers:
       grpc:
         endpoint: localhost:4317
 
+processors:
+  # The .NET SDK sends cumulative metrics; Application Insights expects deltas.
+  cumulative_to_delta:
+
 exporters:
   azure_monitor:
     connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
@@ -17,4 +21,5 @@ service:
       exporters: [azure_monitor]
     metrics:
       receivers: [otlp]
+      processors: [cumulative_to_delta]
       exporters: [azure_monitor]

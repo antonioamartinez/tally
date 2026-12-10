@@ -4,14 +4,14 @@ This folder is a Terraform configuration that runs tally on Azure Container Apps
 
 ## What it creates
 
-- A resource group holding everything below, so `terraform destroy` removes it all.
+- A resource group holding everything below. Azure also creates a separate `ME_` resource group for the Container Apps environment's own infrastructure and removes it with the environment.
 - A virtual network with two subnets: one for the Container Apps environment and one delegated to PostgreSQL. The database has no public endpoint and resolves through a private DNS zone linked to the network.
 - PostgreSQL 18 Flexible Server (Burstable B1ms by default) with a `tally` database. The app connects with `SSL Mode=VerifyFull`.
 - A Basic container registry, and a user-assigned managed identity with `AcrPull` on it. The app pulls its image with that identity, so the registry has no admin password.
 - A Container Apps environment on the Consumption workload profile, sending container logs to a Log Analytics workspace.
 - One container app with external HTTPS ingress, running two containers:
   - `tally`, the API and Razor Pages UI on port 8080, configured for Postgres, with migrations at startup and OTLP export turned on. Its startup and readiness probes use `/health`; its liveness probe only checks that port 8080 accepts connections.
-  - `otel-collector`, the OpenTelemetry Collector contrib image as a sidecar. It receives OTLP on `localhost:4317` and forwards traces and metrics to a workspace-based Application Insights resource. Its config is [`otel-collector.yaml`](otel-collector.yaml).
+  - `otel-collector`, the OpenTelemetry Collector contrib image as a sidecar. It receives OTLP on `localhost:4317`, converts the SDK's cumulative metrics to deltas, and forwards traces and metrics to a workspace-based Application Insights resource. Its config is [`otel-collector.yaml`](otel-collector.yaml).
 - Random values for the database password and the JWT signing key, stored as Container Apps secrets.
 
 Azure's own [Container Apps OpenTelemetry agent](https://learn.microsoft.com/azure/container-apps/opentelemetry-agents) would remove the sidecar, but when this was written it was in preview, couldn't send metrics to Application Insights and was configured through the AzAPI provider rather than azurerm, so the sidecar is the plainer choice for now.
@@ -68,6 +68,7 @@ The PostgreSQL server bills for every hour it exists, whether or not anyone uses
   }
   ```
 
+- **Some versions aren't watched by Dependabot.** It updates the azurerm and random providers, but the collector image tag in `app.tf`, the TFLint ruleset version in `.tflint.hcl` and the Terraform and TFLint versions in CI are bumped by hand.
 - **The provider lock file isn't committed.** The first `terraform init` writes `.terraform.lock.hcl`; committing it pins the exact provider builds.
 
 ## Checks
