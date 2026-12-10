@@ -119,6 +119,19 @@ resource "azurerm_container_app" "tally" {
         value = "http://localhost:4317"
       }
 
+      # The ingress ends TLS and has no fixed address, so forwarded headers are trusted from
+      # any address. Requests reach the app through the ingress, and the app reads only the
+      # last X-Forwarded-For entry. See "Known gaps" in the README for what that relies on.
+      env {
+        name  = "ReverseProxy__KnownNetworks__0"
+        value = "0.0.0.0/0"
+      }
+
+      env {
+        name  = "ReverseProxy__KnownNetworks__1"
+        value = "::/0"
+      }
+
       # Migrations run before the app listens, so give the first start time.
       startup_probe {
         transport               = "HTTP"
