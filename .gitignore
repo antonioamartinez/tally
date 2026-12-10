@@ -9,3 +9,6 @@ obj/
 *.db-wal
 TestResults/
 coverage/
+
+# Local secrets for compose overlays such as compose.grafana.yaml
+.env
