@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Tally.Domain;
 using Tally.Web.Application;
 
@@ -98,6 +100,41 @@ public sealed class AuthTests(TallyAppFactory app) : IClassFixture<TallyAppFacto
         // A direct caller can't escape its limit by inventing X-Forwarded-For values.
         Assert.Equal(HttpStatusCode.Unauthorized, await SignIn("198.51.100.7", "203.0.113.50"));
         Assert.Equal(HttpStatusCode.TooManyRequests, await SignIn("198.51.100.7", "203.0.113.51"));
+    }
+
+    [Theory]
+    [InlineData("10.0.0.7", true)]
+    [InlineData("198.51.100.7", false)]
+    public async Task Sign_in_cookie_is_Secure_only_when_a_trusted_proxy_says_the_browser_used_https(string remote, bool secure)
+    {
+        await using var proxied = new TallyAppFactory { KnownNetworks = ["10.0.0.0/24"] };
+        var user = await proxied.CreateUserAsync();
+        var client = proxied.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var ct = TestContext.Current.CancellationToken;
+
+        var page = await client.GetAsync("/Account/Login", ct);
+        var html = await page.Content.ReadAsStringAsync(ct);
+        var antiforgery = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
+        var antiforgeryCookie = page.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(".AspNetCore.Antiforgery.", StringComparison.Ordinal)).Split(';')[0];
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/Account/Login")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["Input.Email"] = user.Email,
+                ["Input.Password"] = TallyAppFactory.Password,
+                ["__RequestVerificationToken"] = antiforgery,
+            }),
+        };
+        request.Headers.Add("Cookie", antiforgeryCookie);
+        request.Headers.Add(TallyAppFactory.RemoteIpHeader, remote);
+        request.Headers.Add("X-Forwarded-For", "203.0.113.1");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        var response = await client.SendAsync(request, ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var authCookie = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("tally.auth=", StringComparison.Ordinal));
+        Assert.Equal(secure, authCookie.Split(';').Any(part => part.Trim().Equals("secure", StringComparison.OrdinalIgnoreCase)));
     }
 
     [Fact]

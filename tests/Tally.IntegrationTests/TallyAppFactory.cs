@@ -50,6 +50,9 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
     /// <summary>Addresses the app should believe X-Forwarded-For from.</summary>
     public string[] KnownProxies { get; init; } = [];
 
+    /// <summary>Address ranges (CIDR) the app should believe forwarded headers from.</summary>
+    public string[] KnownNetworks { get; init; } = [];
+
     /// <summary>When set, spans and metrics are also kept in memory for tests to inspect.</summary>
     public TelemetryCapture? Telemetry { get; init; }
 
@@ -68,6 +71,11 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
         for (var i = 0; i < KnownProxies.Length; i++)
         {
             builder.UseSetting($"ReverseProxy:KnownProxies:{i}", KnownProxies[i]);
+        }
+
+        for (var i = 0; i < KnownNetworks.Length; i++)
+        {
+            builder.UseSetting($"ReverseProxy:KnownNetworks:{i}", KnownNetworks[i]);
         }
 
         // The in-memory server has no real peer address; let a test pick one, before any of the
