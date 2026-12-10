@@ -8,7 +8,7 @@ public enum TelemetryExporter
     /// <summary>Write spans and metrics to standard output.</summary>
     Console,
 
-    /// <summary>Send spans and metrics over OTLP. The endpoint comes from <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>.</summary>
+    /// <summary>Send spans, metrics and logs over OTLP. The endpoint comes from <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>.</summary>
     Otlp,
 }
 
