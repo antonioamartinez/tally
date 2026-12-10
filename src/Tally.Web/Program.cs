@@ -31,15 +31,24 @@ builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
     ctx.ProblemDetails.Extensions.TryAdd("traceId", Activity.Current?.Id ?? ctx.HttpContext.TraceIdentifier));
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer<BearerSecuritySchemeTransformer>());
 
-// Behind a reverse proxy every request arrives from the proxy's address, so per-client limits
-// need the client address from X-Forwarded-For. Only listed proxies are believed; anyone else
-// sending the header is ignored, so a direct caller can't pick its own rate-limit bucket.
+// Behind a reverse proxy every request arrives from the proxy's address over plain HTTP, so the
+// app reads the client address from X-Forwarded-For (for per-client limits) and the original
+// scheme from X-Forwarded-Proto (so the sign-in cookie is marked Secure and HSTS is sent when
+// the browser used HTTPS). With the default ForwardLimit of 1 only the last entry of each header
+// is read. Only listed proxies, or proxies inside listed address ranges, are
+// believed; anyone else sending these headers is ignored, so a direct caller can't pick its own
+// rate-limit bucket or claim HTTPS, as long as the listed addresses cover only the proxy.
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
-    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     foreach (var proxy in builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [])
     {
         o.KnownProxies.Add(IPAddress.Parse(proxy));
+    }
+
+    foreach (var network in builder.Configuration.GetSection("ReverseProxy:KnownNetworks").Get<string[]>() ?? [])
+    {
+        o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
     }
 });
 
