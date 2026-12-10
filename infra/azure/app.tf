@@ -121,8 +121,9 @@ resource "azurerm_container_app" "tally" {
 
       # The ingress ends TLS and has no fixed address. Its source range inside the environment
       # isn't documented, so forwarded headers are trusted from any address. This assumes the
-      # ingress is the only way in and adds the client's address last (the app reads only the
-      # last entry); neither is verified yet. See "Known gaps" in the README.
+      # ingress is the only way in, adds the client's address last (the app reads only the last
+      # entry) and sets X-Forwarded-Proto itself. None of these is verified yet. See "Known gaps"
+      # in the README.
       env {
         name  = "ReverseProxy__KnownNetworks__0"
         value = "0.0.0.0/0"
