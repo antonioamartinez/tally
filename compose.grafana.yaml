@@ -1,11 +1,12 @@
 # Sends the app's traces, metrics and logs to Grafana Cloud over OTLP.
 #   docker compose -f compose.yaml -f compose.grafana.yaml up --build
-# Reads OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS from your shell; see
-# docs/grafana-cloud.md. The header holds your Grafana token, so never commit it.
+# Reads GRAFANA_OTLP_ENDPOINT and GRAFANA_OTLP_HEADERS from your shell or an --env-file; see
+# docs/grafana-cloud.md. They are not the standard OTEL_* names because Compose itself reads
+# those for its own tracing. The header holds your Grafana token, so never commit it.
 services:
   web:
     environment:
       Telemetry__Exporter: Otlp
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?set it from your Grafana Cloud stack, see docs/grafana-cloud.md}
-      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:?set it from your Grafana Cloud stack, see docs/grafana-cloud.md}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${GRAFANA_OTLP_ENDPOINT:?set it from your Grafana Cloud stack, see docs/grafana-cloud.md}
+      OTEL_EXPORTER_OTLP_HEADERS: ${GRAFANA_OTLP_HEADERS:?set it from your Grafana Cloud stack, see docs/grafana-cloud.md}

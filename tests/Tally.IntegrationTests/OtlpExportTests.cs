@@ -18,8 +18,9 @@ public sealed class OtlpExportTests
     {
         var ct = TestContext.Current.CancellationToken;
         await using var gateway = OtlpGateway.Start();
+        await using var factory = new TallyAppFactory();
 
-        await using (var app = new TallyAppFactory().WithWebHostBuilder(b => b
+        await using (var app = factory.WithWebHostBuilder(b => b
             .UseSetting("Telemetry:Exporter", "Otlp")
             .UseSetting("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
             .UseSetting("OTEL_EXPORTER_OTLP_ENDPOINT", gateway.BaseAddress + "otlp")
@@ -33,9 +34,17 @@ public sealed class OtlpExportTests
                 .LogWarning("OTLP log export check");
         }
 
-        // Disposing the app shuts the providers down, which flushes every pending batch.
+        // Disposing the app shuts the providers down, which flushes every pending batch. The host
+        // finishes disposing on its own thread after DisposeAsync returns, so wait for the exports.
+        string[] signals = ["/otlp/v1/traces", "/otlp/v1/metrics", "/otlp/v1/logs"];
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline && !signals.All(p => gateway.Requests.Any(r => r.Path == p)))
+        {
+            await Task.Delay(50, ct);
+        }
+
         var requests = gateway.Requests.ToList();
-        foreach (var signal in new[] { "/otlp/v1/traces", "/otlp/v1/metrics", "/otlp/v1/logs" })
+        foreach (var signal in signals)
         {
             Assert.Contains(requests, r => r.Path == signal);
         }

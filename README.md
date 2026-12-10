@@ -103,11 +103,11 @@ The app is instrumented with OpenTelemetry. Telemetry leaves the process only wh
 
 The review histogram uses buckets from one minute to 30 days, since the default buckets are tuned for milliseconds. Withdrawals aren't reviews and stay out of it. ASP.NET Core's built-in meters are collected too, including `http.server.request.duration`, Kestrel connections, rate limiting, authentication and authorization.
 
-**Exporters.** `Telemetry:Exporter` picks where spans and metrics go:
+**Exporters.** `Telemetry:Exporter` picks where spans, metrics and logs go:
 
 - `None` (the default) exports nothing.
 - `Console` writes spans as they finish and metrics every 10 seconds to standard output.
-- `Otlp` sends both over OTLP to the endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC on `http://localhost:4317` if unset). The other standard `OTEL_EXPORTER_OTLP_*` variables apply as well.
+- `Otlp` sends spans, metrics and logs over OTLP to the endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC on `http://localhost:4317` if unset). The other standard `OTEL_EXPORTER_OTLP_*` variables apply as well.
 
 ```bash
 Telemetry__Exporter=Console dotnet run --project src/Tally.Web
@@ -121,16 +121,7 @@ docker compose -f compose.yaml -f compose.observability.yaml up --build
 
 The dashboard is on http://localhost:18888, from the `mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5` image. It runs with anonymous access and keeps telemetry in memory only, so it is for a laptop, like the rest of the compose file.
 
-To keep telemetry somewhere that lasts, `compose.grafana.yaml` sends it to Grafana Cloud instead. The free tier keeps traces and metrics for 14 days. In the Grafana Cloud portal, open the stack's OpenTelemetry card, generate a token, and note the OTLP endpoint (it ends in `/otlp`) and the instance ID. Then:
-
-```bash
-export GRAFANA_OTLP_ENDPOINT=https://otlp-gateway-<zone>.grafana.net/otlp
-read -rs GRAFANA_TOKEN   # paste the token; keeps it out of shell history
-export GRAFANA_OTLP_AUTH=$(printf '%s:%s' "<instance id>" "$GRAFANA_TOKEN" | base64 | tr -d '\n')
-docker compose -f compose.yaml -f compose.grafana.yaml up --build
-```
-
-The app uses OTLP over HTTP here, and the exporter adds `/v1/traces` and `/v1/metrics` to the endpoint itself. `GRAFANA_OTLP_AUTH` is as secret as the token, so keep it in the shell or a secret store, not in a committed file. `.env` is ignored by git in case you put it there. Traces show up under Explore with the Tempo data source and metrics under Prometheus, with `service.name` set to `tally` (the `job` label on metrics).
+To keep telemetry somewhere that lasts, `compose.grafana.yaml` sends it to Grafana Cloud, whose free tier keeps traces, metrics and logs for 14 days. [docs/grafana-cloud.md](docs/grafana-cloud.md) covers the account, the token and where to look.
 
 The packages are the OpenTelemetry SDK's hosting, ASP.NET Core instrumentation, console and OTLP exporter packages, plus `OpenTelemetry.Instrumentation.EntityFrameworkCore`, which is still a prerelease because the database semantic conventions it follows aren't stable, so its attribute names may change on upgrade. The tests also use `OpenTelemetry.Exporter.InMemory`.
 
