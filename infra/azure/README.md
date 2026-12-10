@@ -1,6 +1,6 @@
 # Deploying tally to Azure
 
-This folder is a Terraform configuration that runs tally on Azure Container Apps with PostgreSQL Flexible Server and Application Insights. It also runs under OpenTofu 1.8 or later. Nothing here has a pipeline that applies it; you run it from your own machine against your own subscription, and it costs money while it exists.
+This folder is a Terraform configuration that runs tally on Azure Container Apps with PostgreSQL Flexible Server and Application Insights. It needs Terraform 1.10 or later, or OpenTofu 1.10 or later. Nothing here has a pipeline that applies it; you run it from your own machine against your own subscription, and it costs money while it exists.
 
 ## What it creates
 
@@ -10,15 +10,15 @@ This folder is a Terraform configuration that runs tally on Azure Container Apps
 - A Basic container registry, and a user-assigned managed identity with `AcrPull` on it. The app pulls its image with that identity, so the registry has no admin password.
 - A Container Apps environment on the Consumption workload profile, sending container logs to a Log Analytics workspace.
 - One container app with external HTTPS ingress, running two containers:
-  - `tally`, the API and Razor Pages UI on port 8080, configured for Postgres, with migrations at startup and OTLP export turned on. Its health probes use `/health`.
+  - `tally`, the API and Razor Pages UI on port 8080, configured for Postgres, with migrations at startup and OTLP export turned on. Its startup and readiness probes use `/health`; its liveness probe only checks that port 8080 accepts connections.
   - `otel-collector`, the OpenTelemetry Collector contrib image as a sidecar. It receives OTLP on `localhost:4317` and forwards traces and metrics to a workspace-based Application Insights resource. Its config is [`otel-collector.yaml`](otel-collector.yaml).
 - Random values for the database password and the JWT signing key, stored as Container Apps secrets.
 
-Azure's own Container Apps OpenTelemetry agent would remove the sidecar, but it is in preview, can't send metrics to Application Insights, and is only configurable through the AzAPI provider, so the sidecar is the plainer choice for now.
+Azure's own [Container Apps OpenTelemetry agent](https://learn.microsoft.com/azure/container-apps/opentelemetry-agents) would remove the sidecar, but when this was written it was in preview, couldn't send metrics to Application Insights and was configured through the AzAPI provider rather than azurerm, so the sidecar is the plainer choice for now.
 
 ## Deploying
 
-You need an Azure subscription you can create resources and role assignments in, the Azure CLI signed in with `az login`, and Terraform 1.10 or later.
+You need an Azure subscription you can create resources and role assignments in, the Azure CLI signed in with `az login`, and Terraform 1.10 or later. Step 2 uses ACR Tasks to build in Azure; where a subscription doesn't allow those, build and push from your machine instead with `az acr login --name <registry>`, then `docker build` and `docker push` to `<registry>.azurecr.io/tally:v1`.
 
 ```bash
 cd infra/azure
@@ -41,7 +41,7 @@ The Razor Pages UI is at the app URL and the API under `/api`. To ship a new bui
 
 There are no users on a fresh database. Self-registration creates employees only, so to try the approval flow, set `seed_demo_data = true` for a throwaway environment; the demo password is public in this repository. `enable_api_docs = true` turns on `/scalar`.
 
-`terraform destroy` removes everything, including the database and its backups.
+`terraform destroy` removes everything it created, including the database. Azure keeps a deleted Flexible Server restorable for a few days, and the provider is set to delete the resource group even though Application Insights adds an alert rule to it that Terraform doesn't manage.
 
 ## What costs money
 
@@ -50,6 +50,7 @@ The PostgreSQL server bills for every hour it exists, whether or not anyone uses
 ## Known gaps
 
 - **The React client isn't deployed.** Its nginx config forwards the browser's `Host` header to the API, and Container Apps ingress routes by `Host`, so the proxy would need changing first. The Razor Pages UI and the API are both served by the deployed app.
+- **The app doesn't know requests arrived over HTTPS.** Container Apps ends TLS and forwards plain HTTP with `X-Forwarded-Proto`, but the app only reads `X-Forwarded-For`. So it sees every request as HTTP: the sign-in cookie goes out without the `Secure` flag, the HSTS header is never sent, and sign-in redirects are built with `http://` and bounce through the ingress's redirect to HTTPS. The ingress redirects plain HTTP to HTTPS, so pages are only served over HTTPS, but the cookie flag and HSTS should be fixed in the app before real use.
 - **The sign-in rate limit is shared.** Container Apps ingress forwards `X-Forwarded-For`, but the app only believes it from the fixed addresses in `ReverseProxy:KnownProxies`, and the ingress proxies have no fixed addresses. The limit therefore counts per ingress proxy instead of per client. Supporting a trusted address range in the app would fix it.
 - **The app connects as the server's admin login.** A dedicated role with rights on the `tally` database only is the next step. Creating it needs a connection to the private server, which Terraform running outside the network doesn't have.
 - **Migrations run at startup.** EF Core takes a lock while migrating, so replicas starting together don't race, but a migration bundle run as a deploy step, as the main README describes, is the cleaner production setup.

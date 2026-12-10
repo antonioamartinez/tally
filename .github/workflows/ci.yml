@@ -98,6 +98,8 @@ jobs:
         run: terraform validate
 
       - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.60.0
 
       - name: Install TFLint plugins
         run: tflint --init

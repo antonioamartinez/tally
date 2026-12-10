@@ -1,5 +1,5 @@
 terraform {
-  # 1.10 is the oldest Terraform the configuration is written for; OpenTofu 1.8 and later also run it.
+  # Terraform 1.10 or later. OpenTofu checks this against its own version, so it needs 1.10 or later too.
   required_version = ">= 1.10"
 
   required_providers {
@@ -18,7 +18,13 @@ terraform {
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    # Application Insights adds its own alert rule to the resource group. Without this, destroy
+    # stops at the resource group because it still holds something Terraform didn't create.
+    resource_group {
+      prevent_deletion_if_contains_resources = false
+    }
+  }
 
   subscription_id = var.subscription_id
 

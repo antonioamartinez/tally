@@ -1,4 +1,6 @@
 # Copy to terraform.tfvars (ignored by git) and fill in.
 subscription_id = "00000000-0000-0000-0000-000000000000"
 location        = "westus3"
-image_tag       = "v1"
+
+# Leave image_tag unset until the image is in the registry; see README for the order.
+# image_tag = "v1"
