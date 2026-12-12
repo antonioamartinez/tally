@@ -90,8 +90,19 @@ if (!app.Environment.IsDevelopment())
 
 if (httpsRedirect)
 {
+    // An API client that sent a password or bearer token over plain HTTP has already leaked it,
+    // and a redirect would only have it send the secret again. Refuse instead, so it gets fixed.
+    app.MapWhen(
+        http => http.Request.Path.StartsWithSegments("/api") && !http.Request.IsHttps,
+        branch => branch.Run(http => TypedResults.Problem(
+            title: "The API only accepts HTTPS. Send this request to the https:// address.",
+            statusCode: StatusCodes.Status400BadRequest,
+            extensions: new Dictionary<string, object?> { ["code"] = "api.https_required" }).ExecuteAsync(http)));
+
     // Health probes usually come over plain HTTP from inside the network; answer them directly.
-    app.UseWhen(http => !http.Request.Path.StartsWithSegments("/health"), branch => branch.UseHttpsRedirection());
+    app.UseWhen(
+        http => !http.Request.Path.StartsWithSegments("/health") && !http.Request.Path.StartsWithSegments("/api"),
+        branch => branch.UseHttpsRedirection());
 }
 
 app.UseStaticFiles();
