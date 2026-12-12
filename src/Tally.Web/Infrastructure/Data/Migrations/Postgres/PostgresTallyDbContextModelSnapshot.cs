@@ -18,7 +18,7 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -40,6 +40,66 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
                     b.HasKey("Id");
 
                     b.ToTable("DataProtectionKeys");
+                });
+
+            modelBuilder.Entity("Tally.Domain.ExchangeRate", b =>
+                {
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("character(3)")
+                        .IsFixedLength();
+
+                    b.Property<decimal>("RateToBase")
+                        .HasPrecision(18, 8)
+                        .HasColumnType("numeric(18,8)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedById")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Currency");
+
+                    b.ToTable("ExchangeRates", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Currency = "USD",
+                            RateToBase = 1m,
+                            UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Currency = "EUR",
+                            RateToBase = 1.10m,
+                            UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Currency = "GBP",
+                            RateToBase = 1.27m,
+                            UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Currency = "CAD",
+                            RateToBase = 0.72m,
+                            UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Currency = "AUD",
+                            RateToBase = 0.66m,
+                            UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Currency = "JPY",
+                            RateToBase = 0.0067m,
+                            UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
+                        });
                 });
 
             modelBuilder.Entity("Tally.Domain.ExpenseClaim", b =>

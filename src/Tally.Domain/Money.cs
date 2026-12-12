@@ -30,6 +30,9 @@ public sealed record Money
 
     public static IReadOnlyCollection<string> SupportedCurrencies => MinorUnitDigits.Keys;
 
+    /// <summary>How many digits a currency's minor unit has: 2 for USD, 0 for JPY.</summary>
+    public static int DecimalPlaces(string currency) => MinorUnitDigits[currency];
+
     public decimal Amount => ToAmount(MinorUnits, Currency);
 
     /// <summary>Converts a stored minor-unit total (for example from a SUM query) back to a decimal amount.</summary>

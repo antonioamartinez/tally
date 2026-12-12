@@ -1,6 +1,6 @@
 # Tally
 
-Tally is a small expense claims system for teams. An employee submits an expense, someone with the approver role approves or rejects it, and approved spend can be totalled by category. The hard parts are the ones real approval workflows get wrong: two reviewers acting on the same claim at once, people approving their own spend, money that drifts through floating point, and a browser session being used to call the API on someone's behalf.
+Tally is a small expense claims system for teams. An employee submits an expense, someone with the approver role approves or rejects it, and approved spend can be totalled by category and converted into one base currency. The hard parts are the ones real approval workflows get wrong: two reviewers acting on the same claim at once, people approving their own spend, money that drifts through floating point, and a browser session being used to call the API on someone's behalf.
 
 The core is an ASP.NET Core service on .NET 10 with EF Core 10, running on SQLite locally and PostgreSQL anywhere shared. It exposes a JSON API with an OpenAPI document and serves a Razor Pages UI from the same application services. A separate React and TypeScript client in `web/` talks to the API only, through a typed client, the way a mobile app or another team's front end would.
 
@@ -12,7 +12,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 ## How it is tested
 
-`dotnet test` runs 28 unit tests on the domain rules and 33 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
+`dotnet test` runs 36 unit tests on the domain rules and 37 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
@@ -82,6 +82,8 @@ curl -s -X POST localhost:5080/api/claims \
 | POST | `/api/claims/{id}/approve`, `/reject` | approver, not on their own claim |
 | GET | `/api/reviews` | approver |
 | GET | `/api/reports/approved-totals?from=&to=` | approver |
+| GET | `/api/exchange-rates` | approver |
+| PUT | `/api/exchange-rates/{currency}` | approver |
 | GET | `/health`, `/openapi/v1.json` | anyone |
 
 Errors come back as RFC 9457 problem details with a stable `code` field, such as `claim.self_review` or `claim.invalid_transition`, so a client can branch on the code instead of parsing the message.
@@ -135,7 +137,7 @@ The longer version of the choices above, and the reasons behind them.
 
 **The rules live in the aggregate, and failures are values.** A claim only changes state through `Submit`, `Approve`, `Reject` and `Withdraw` on `ExpenseClaim`. Those methods return a `Result` carrying an `Error` with a code and a kind (validation, forbidden, conflict and so on) instead of throwing. Exceptions are kept for things that are actually exceptional. The API maps error kinds to status codes in one place, and the unit tests can cover every transition without a database. Request DTOs also carry data annotations, checked by the validation built into .NET 10 minimal APIs, so callers get field-level 400s early. That duplicates a few checks on purpose: the annotations shape the request, the domain decides what is allowed.
 
-**Money is stored as an integer count of minor units.** 12.34 USD is stored as 1234 with the currency code beside it. That avoids floating point drift, rejects amounts with too many decimal places for the currency (JPY has none), and sums identically on SQLite, which has no real decimal type, and on Postgres. The single-claim cap lives there too, as a count of minor units, so the API has no second limit in dollars that would wrongly reject 150,000 JPY.
+**Money is stored as an integer count of minor units.** 12.34 USD is stored as 1234 with the currency code beside it. That avoids floating point drift, rejects amounts with too many decimal places for the currency (JPY has none), and sums identically on SQLite, which has no real decimal type, and on Postgres. The single-claim cap lives there too, as a count of minor units, so the API has no second limit in dollars that would wrongly reject 150,000 JPY. Claims keep the currency they were made in. For reports, an `ExchangeRates` table holds how many units of the base currency (`Reporting:BaseCurrency`, USD by default) one unit of each supported currency is worth. The approved totals report still sums per category and currency in SQL, then converts each row at the current rate and returns it as `baseTotal` beside the original `total`, rounded half away from zero to the base currency's minor unit, so rows in different currencies can be added up. The table is seeded by migration with rough USD rates that are placeholders, not market rates. Approvers set real ones with `PUT /api/exchange-rates/{currency}`, which records who set each rate and when; the base currency's own rate is fixed at 1. There is no rate feed and no rate history, so a report always uses today's rate, even for spend from last quarter. Changing the base currency means setting every rate again, since the seeds are in USD.
 
 **Two approvers can't both act on the same claim.** Each claim has a version that changes on every transition and is configured as an EF Core concurrency token. If two reviewers load the same pending claim and both act, the second save fails and the API returns 409 with `claim.concurrent_update`. An integration test forces this race through the service and checks the losing review gets `claim.concurrent_update`.
 
@@ -157,7 +159,7 @@ The longer version of the choices above, and the reasons behind them.
 - Receipt uploads to blob storage, with a size limit and content-type checks.
 - An audit trail of who changed what, written in the same transaction as the change.
 - Refresh tokens, or better, hand authentication to an identity provider.
-- Multi-currency reporting with exchange rates. Totals are grouped by currency for now and never converted.
+- Load exchange rates from a feed and keep their history, so a report can convert at the rate on the day of the expense.
 - TLS is expected to end at a load balancer or reverse proxy, so the app doesn't redirect to HTTPS itself.
 
 On the first start against an empty database EF Core logs one error while checking for its migrations history table. That is EF's normal behaviour before the table exists, not a failure.
@@ -169,7 +171,7 @@ src/
   Tally.Domain/            entities, value objects, Result and Error; no dependencies
   Tally.Web/
     Api/                   minimal API endpoints and problem-details mapping
-    Application/           ClaimService, AuthService, request and response types
+    Application/           ClaimService, AuthService, ExchangeRateService, request and response types
     Infrastructure/Auth/   cookie and JWT setup, token issuing, policies
     Infrastructure/Data/   DbContext, provider subclasses, migrations, startup migration and seeding
     Infrastructure/Telemetry/  OpenTelemetry setup, the Tally trace source and business metrics

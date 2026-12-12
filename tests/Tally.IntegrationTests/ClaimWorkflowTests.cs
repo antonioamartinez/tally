@@ -165,7 +165,7 @@ public sealed class ClaimWorkflowTests(TallyAppFactory app) : IClassFixture<Tall
         var url = $"/api/reports/approved-totals?from={Today.AddDays(-30):yyyy-MM-dd}&to={Today:yyyy-MM-dd}";
         var totals = await (await approver.GetAsync(url, Ct)).ReadAsync<List<CategoryTotal>>(HttpStatusCode.OK);
 
-        Assert.Equal([new CategoryTotal(ExpenseCategory.Meals, "USD", 15.00m, 2)], totals);
+        Assert.Equal([new CategoryTotal(ExpenseCategory.Meals, "USD", 15.00m, 2, "USD", 15.00m)], totals);
     }
 
     [Fact]

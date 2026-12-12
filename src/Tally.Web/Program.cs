@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Scalar.AspNetCore;
+using Tally.Domain;
 using Tally.Web.Api;
 using Tally.Web.Application;
 using Tally.Web.Infrastructure.Auth;
@@ -24,6 +25,11 @@ builder.Services.AddTallyAuth(builder.Configuration);
 builder.Services.AddTallyTelemetry(builder.Configuration);
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ClaimService>();
+builder.Services.AddScoped<ExchangeRateService>();
+builder.Services.AddOptions<ReportingOptions>()
+    .Bind(builder.Configuration.GetSection(ReportingOptions.Section))
+    .Validate(o => Money.SupportedCurrencies.Contains(o.BaseCurrency), "Reporting:BaseCurrency must be a supported currency.")
+    .ValidateOnStart();
 
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -89,6 +95,7 @@ app.UseAuthorization();
 var api = app.MapGroup("/api").RequireAuthorization(Policies.ApiUser);
 api.MapAuthEndpoints();
 api.MapClaimEndpoints();
+api.MapExchangeRateEndpoints();
 
 app.MapOpenApi();
 if (app.Configuration.GetValue("ApiDocs:Enabled", app.Environment.IsDevelopment()))
