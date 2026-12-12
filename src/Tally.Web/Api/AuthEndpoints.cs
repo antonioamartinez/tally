@@ -22,7 +22,12 @@ public static class AuthEndpoints
         auth.MapPost("/token", IssueToken)
             .AllowAnonymous()
             .RequireRateLimiting(AuthRateLimit)
-            .WithSummary("Exchange email and password for a bearer token");
+            .WithSummary("Exchange email and password for a short-lived bearer token and a refresh token");
+
+        auth.MapPost("/refresh", Refresh)
+            .AllowAnonymous()
+            .RequireRateLimiting(AuthRateLimit)
+            .WithSummary("Exchange a refresh token for a new bearer token and refresh token. Each refresh token works once; using one twice revokes every token from that sign-in.");
 
         auth.MapGet("/me", Me)
             .WithSummary("The signed-in user");
@@ -41,7 +46,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<Results<Ok<TokenResponse>, ProblemHttpResult>> IssueToken(
-        LoginRequest request, AuthService auth, TokenIssuer tokens, CancellationToken ct)
+        LoginRequest request, AuthService auth, TokenService tokens, CancellationToken ct)
     {
         var result = await auth.VerifyCredentialsAsync(request.Email, request.Password, ct);
         if (!result.IsSuccess)
@@ -49,8 +54,14 @@ public static class AuthEndpoints
             return result.Error!.ToProblem();
         }
 
-        var token = tokens.Issue(result.Value);
-        return TypedResults.Ok(new TokenResponse(token.Token, token.ExpiresAtUtc));
+        return TypedResults.Ok(await tokens.IssueAsync(result.Value, ct));
+    }
+
+    private static async Task<Results<Ok<TokenResponse>, ProblemHttpResult>> Refresh(
+        RefreshRequest request, TokenService tokens, CancellationToken ct)
+    {
+        var result = await tokens.RefreshAsync(request.RefreshToken, ct);
+        return result.IsSuccess ? TypedResults.Ok(result.Value) : result.Error!.ToProblem();
     }
 
     private static async Task<Results<Ok<UserResponse>, NotFound>> Me(

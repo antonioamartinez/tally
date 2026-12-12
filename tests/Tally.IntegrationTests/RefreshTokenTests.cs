@@ -1,0 +1,97 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Tally.Web.Application;
+
+namespace Tally.IntegrationTests;
+
+public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<TallyAppFactory>
+{
+    private CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Sign_in_returns_a_short_lived_access_token_and_a_refresh_token_stored_only_as_a_hash()
+    {
+        var user = await app.CreateUserAsync();
+
+        var tokens = await SignIn(app.CreateClient(), user);
+
+        Assert.InRange(tokens.ExpiresAtUtc - DateTime.UtcNow, TimeSpan.FromMinutes(14), TimeSpan.FromMinutes(15.1));
+        Assert.InRange(tokens.RefreshTokenExpiresAtUtc - DateTime.UtcNow, TimeSpan.FromDays(6.9), TimeSpan.FromDays(7.1));
+        Assert.False(string.IsNullOrWhiteSpace(tokens.RefreshToken));
+        var stored = await app.WithDbAsync(db => db.RefreshTokens.Where(t => t.UserId == user.Id).Select(t => t.TokenHash).ToListAsync(Ct));
+        Assert.DoesNotContain(tokens.RefreshToken, stored);
+    }
+
+    [Fact]
+    public async Task A_refresh_token_buys_a_new_working_pair()
+    {
+        var user = await app.CreateUserAsync();
+        var client = app.CreateClient();
+        var first = await SignIn(client, user);
+
+        var second = await (await Refresh(client, first.RefreshToken)).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+
+        Assert.NotEqual(first.RefreshToken, second.RefreshToken);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", second.AccessToken);
+        var me = await (await client.GetAsync("/api/auth/me", Ct)).ReadAsync<UserResponse>(HttpStatusCode.OK);
+        Assert.Equal(user.Id, me.Id);
+
+        // The new refresh token rotates too.
+        await (await Refresh(client, second.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Reusing_a_refresh_token_revokes_every_token_from_that_sign_in_but_no_other()
+    {
+        var user = await app.CreateUserAsync();
+        var client = app.CreateClient();
+        var stolen = await SignIn(client, user);
+        var otherDevice = await SignIn(client, user);
+        var rotated = await (await Refresh(client, stolen.RefreshToken)).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+
+        // Someone replays the token that was already exchanged.
+        await (await Refresh(client, stolen.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.refresh_token_reused");
+
+        // The legitimate holder's newer token from the same sign-in no longer works either.
+        await (await Refresh(client, rotated.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+
+        // A separate sign-in is untouched.
+        await (await Refresh(client, otherDevice.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task An_unknown_refresh_token_is_unauthorized()
+    {
+        var response = await Refresh(app.CreateClient(), "not-a-token-the-server-issued");
+
+        await response.ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+    }
+
+    [Fact]
+    public async Task An_expired_refresh_token_is_unauthorized()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var database = new TallyAppFactory();
+        using var timed = database.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
+        var user = await database.CreateUserAsync();
+        var client = timed.CreateClient();
+        var tokens = await SignIn(client, user);
+
+        clock.Advance(TimeSpan.FromDays(7) + TimeSpan.FromSeconds(1));
+
+        await (await Refresh(client, tokens.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+    }
+
+    private async Task<TokenResponse> SignIn(HttpClient client, TestUser user)
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/token", new { user.Email, Password = TallyAppFactory.Password }, Ct);
+        return await response.ReadAsync<TokenResponse>(HttpStatusCode.OK);
+    }
+
+    private Task<HttpResponseMessage> Refresh(HttpClient client, string refreshToken) =>
+        client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken }, Ct);
+}

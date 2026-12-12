@@ -11,48 +11,71 @@ interface Session {
 
 const SessionContext = createContext<Session | null>(null);
 
-/** Where the bearer token lives: a plain closure, never localStorage or sessionStorage. */
+/** Where the tokens live: a plain closure, never localStorage or sessionStorage. */
 function createTokenStore() {
-    let token: string | null = null;
+    let access: string | null = null;
+    let refresh: string | null = null;
     return {
-        get: () => token,
-        set: (value: string | null) => {
-            token = value;
+        get: () => access,
+        getRefresh: () => refresh,
+        set: (accessToken: string | null, refreshToken: string | null) => {
+            access = accessToken;
+            refresh = refreshToken;
         },
     };
 }
 
 /**
- * Holds the bearer token in memory only. A reload signs the user out, which is the price of
- * keeping the token out of browser storage, where any injected script could read it.
+ * Holds the bearer token and refresh token in memory only. A reload signs the user out, which
+ * is the price of keeping the tokens out of browser storage, where any injected script could
+ * read them. While the page stays open, an expired access token is swapped for a new one with
+ * the refresh token.
  */
 export function SessionProvider({ children, fetchImpl }: { children: ReactNode; fetchImpl?: typeof fetch }) {
     const [tokens] = useState(createTokenStore);
     const [user, setUser] = useState<UserResponse | null>(null);
 
     const signOut = useCallback(() => {
-        tokens.set(null);
+        tokens.set(null, null);
         setUser(null);
     }, [tokens]);
 
-    const api = useMemo(
-        () =>
-            createApiClient({
-                getToken: tokens.get,
-                onUnauthorized: signOut,
-                ...(fetchImpl ? { fetch: fetchImpl } : {}),
-            }),
-        [tokens, fetchImpl, signOut],
-    );
+    const api = useMemo(() => {
+        // Refresh tokens work once, so requests that fail together share one refresh.
+        let refreshing: Promise<boolean> | null = null;
+        const client = createApiClient({
+            getToken: tokens.get,
+            onUnauthorized: signOut,
+            refreshSession: () => {
+                const refreshToken = tokens.getRefresh();
+                if (!refreshToken) return Promise.resolve(false);
+                refreshing ??= client
+                    .refresh(refreshToken)
+                    .then(
+                        (issued) => {
+                            tokens.set(issued.accessToken, issued.refreshToken);
+                            return true;
+                        },
+                        () => false,
+                    )
+                    .finally(() => {
+                        refreshing = null;
+                    });
+                return refreshing;
+            },
+            ...(fetchImpl ? { fetch: fetchImpl } : {}),
+        });
+        return client;
+    }, [tokens, fetchImpl, signOut]);
 
     const signIn = useCallback(
         async (email: string, password: string) => {
             const issued = await api.signIn(email, password);
-            tokens.set(issued.accessToken);
+            tokens.set(issued.accessToken, issued.refreshToken);
             try {
                 setUser(await api.me());
             } catch (error) {
-                tokens.set(null);
+                tokens.set(null, null);
                 throw error;
             }
         },

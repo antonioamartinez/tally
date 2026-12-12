@@ -23,6 +23,7 @@ builder.Services.AddTallyData(builder.Configuration);
 builder.Services.AddTallyAuth(builder.Configuration);
 builder.Services.AddTallyTelemetry(builder.Configuration);
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<ClaimService>();
 
 builder.Services.AddValidation();

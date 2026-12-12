@@ -17,6 +17,11 @@ public sealed class JwtOptions
     [MinLength(32)]
     public string SigningKey { get; set; } = string.Empty;
 
+    /// <summary>How long an access token is good for. Short, because a refresh token gets the next one.</summary>
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
-    public TimeSpan Lifetime { get; set; } = TimeSpan.FromHours(1);
+    public TimeSpan Lifetime { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>How long a refresh token is good for. Each refresh issues a new one with a fresh lifetime.</summary>
+    [Range(typeof(TimeSpan), "01:00:00", "90.00:00:00")]
+    public TimeSpan RefreshTokenLifetime { get; set; } = TimeSpan.FromDays(7);
 }
