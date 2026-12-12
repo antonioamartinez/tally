@@ -18,6 +18,8 @@ export type UserRole = "Employee" | "Approver";
 export interface TokenResponse {
     accessToken: string;
     expiresAtUtc: string;
+    refreshToken: string;
+    refreshTokenExpiresAtUtc: string;
     tokenType: string;
 }
 

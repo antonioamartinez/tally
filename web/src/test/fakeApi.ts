@@ -65,5 +65,7 @@ export function claim(overrides: Record<string, unknown> = {}) {
 export const tokenResponse = {
     accessToken: "t0ken",
     expiresAtUtc: "2030-01-01T00:00:00Z",
+    refreshToken: "r3fresh",
+    refreshTokenExpiresAtUtc: "2030-01-08T00:00:00Z",
     tokenType: "Bearer",
 };

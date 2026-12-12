@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Tally.Domain;
+using Tally.Web.Infrastructure.Auth;
 using Tally.Web.Infrastructure.Data.Audit;
 
 namespace Tally.Web.Infrastructure.Data;
@@ -24,6 +25,9 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
     /// survive container restarts and work across more than one instance.
     /// </summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    /// <summary>Hashes of issued refresh tokens, with their family, expiry and use.</summary>
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     /// <summary>Who created, changed or deleted each user and claim, and when.</summary>
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
@@ -83,6 +87,16 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
             receipt.HasIndex(r => r.ClaimId).IsUnique();
             receipt.HasOne<ExpenseClaim>().WithMany().HasForeignKey(r => r.ClaimId).OnDelete(DeleteBehavior.Restrict);
             receipt.HasOne<User>().WithMany().HasForeignKey(r => r.UploadedById).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<RefreshToken>(token =>
+        {
+            token.ToTable("RefreshTokens");
+            token.HasKey(t => t.Id);
+            token.Property(t => t.TokenHash).HasMaxLength(64).IsFixedLength().IsRequired();
+            token.HasIndex(t => t.TokenHash).IsUnique();
+            token.HasIndex(t => t.FamilyId);
+            token.HasOne<User>().WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<AuditEntry>(audit =>

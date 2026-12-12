@@ -48,6 +48,8 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
 
     public int LoginPermitsPerMinute { get; init; } = 10_000;
 
+    public int RefreshPermitsPerMinute { get; init; } = 10_000;
+
     /// <summary>Addresses the app should believe forwarded headers from.</summary>
     public string[] KnownProxies { get; init; } = [];
 
@@ -71,6 +73,7 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
         builder.UseSetting("Receipts:Store", "LocalDisk");
         builder.UseSetting("Receipts:LocalPath", _receiptsPath);
         builder.UseSetting("RateLimiting:LoginPermitsPerMinute", LoginPermitsPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        builder.UseSetting("RateLimiting:RefreshPermitsPerMinute", RefreshPermitsPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
         for (var i = 0; i < KnownProxies.Length; i++)
         {
             builder.UseSetting($"ReverseProxy:KnownProxies:{i}", KnownProxies[i]);
