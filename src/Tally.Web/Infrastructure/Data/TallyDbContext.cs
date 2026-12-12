@@ -20,6 +20,9 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
     /// <summary>The rate from each supported currency into the reporting base currency.</summary>
     public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
 
+    /// <summary>What each attached receipt is; the files themselves are in receipt storage.</summary>
+    public DbSet<Receipt> Receipts => Set<Receipt>();
+
     /// <summary>
     /// Keys that sign auth cookies and antiforgery tokens. Stored in the database so sign-ins
     /// survive container restarts and work across more than one instance.
@@ -93,6 +96,20 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
                 new { Currency = "CAD", BaseCurrency = "USD", RateToBase = 0.72m, UpdatedAtUtc = seededAt },
                 new { Currency = "AUD", BaseCurrency = "USD", RateToBase = 0.66m, UpdatedAtUtc = seededAt },
                 new { Currency = "JPY", BaseCurrency = "USD", RateToBase = 0.0067m, UpdatedAtUtc = seededAt });
+        });
+
+        modelBuilder.Entity<Receipt>(receipt =>
+        {
+            receipt.ToTable("Receipts");
+            receipt.HasKey(r => r.Id);
+            receipt.Property(r => r.FileName).HasMaxLength(Receipt.MaxFileNameLength).IsRequired();
+            receipt.Property(r => r.ContentType).HasMaxLength(50).IsRequired();
+            receipt.Property(r => r.StorageKey).HasMaxLength(100).IsRequired();
+
+            // One receipt per claim; the unique index settles two uploads racing for the same claim.
+            receipt.HasIndex(r => r.ClaimId).IsUnique();
+            receipt.HasOne<ExpenseClaim>().WithMany().HasForeignKey(r => r.ClaimId).OnDelete(DeleteBehavior.Restrict);
+            receipt.HasOne<User>().WithMany().HasForeignKey(r => r.UploadedById).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<RefreshToken>(token =>

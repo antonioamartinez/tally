@@ -9,6 +9,7 @@ using Tally.Web.Api;
 using Tally.Web.Application;
 using Tally.Web.Infrastructure.Auth;
 using Tally.Web.Infrastructure.Data;
+using Tally.Web.Infrastructure.Storage;
 using Tally.Web.Infrastructure.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -31,6 +32,8 @@ builder.Services.AddOptions<ReportingOptions>()
     .Bind(builder.Configuration.GetSection(ReportingOptions.Section))
     .Validate(o => Money.SupportedCurrencies.Contains(o.BaseCurrency), "Reporting:BaseCurrency must be a supported currency.")
     .ValidateOnStart();
+builder.Services.AddScoped<ReceiptService>();
+builder.Services.AddTallyReceiptStorage(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<AuditService>();
 
 builder.Services.AddValidation();
@@ -127,6 +130,7 @@ var api = app.MapGroup("/api").RequireAuthorization(Policies.ApiUser);
 api.MapAuthEndpoints();
 api.MapClaimEndpoints();
 api.MapExchangeRateEndpoints();
+api.MapReceiptEndpoints();
 api.MapAuditEndpoints();
 
 app.MapOpenApi();
