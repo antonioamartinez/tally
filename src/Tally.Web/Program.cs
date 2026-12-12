@@ -24,6 +24,7 @@ builder.Services.AddTallyAuth(builder.Configuration);
 builder.Services.AddTallyTelemetry(builder.Configuration);
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ClaimService>();
+builder.Services.AddScoped<AuditService>();
 
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -89,6 +90,7 @@ app.UseAuthorization();
 var api = app.MapGroup("/api").RequireAuthorization(Policies.ApiUser);
 api.MapAuthEndpoints();
 api.MapClaimEndpoints();
+api.MapAuditEndpoints();
 
 app.MapOpenApi();
 if (app.Configuration.GetValue("ApiDocs:Enabled", app.Environment.IsDevelopment()))

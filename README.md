@@ -12,7 +12,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 ## How it is tested
 
-`dotnet test` runs 28 unit tests on the domain rules and 33 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
+`dotnet test` runs 28 unit tests on the domain rules and 38 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
@@ -82,6 +82,7 @@ curl -s -X POST localhost:5080/api/claims \
 | POST | `/api/claims/{id}/approve`, `/reject` | approver, not on their own claim |
 | GET | `/api/reviews` | approver |
 | GET | `/api/reports/approved-totals?from=&to=` | approver |
+| GET | `/api/audit?entityType=&entityId=` | approver |
 | GET | `/health`, `/openapi/v1.json` | anyone |
 
 Errors come back as RFC 9457 problem details with a stable `code` field, such as `claim.self_review` or `claim.invalid_transition`, so a client can branch on the code instead of parsing the message.
@@ -143,6 +144,8 @@ The longer version of the choices above, and the reasons behind them.
 
 **Provider-neutral data access with a migration history per provider.** Services depend on an abstract `TallyDbContext`. `SqliteTallyDbContext` and `PostgresTallyDbContext` are empty subclasses that exist so each provider keeps its own migrations, which is one of the two approaches the EF Core docs describe for targeting more than one database with one model. Configuration picks the provider. Migrations can be applied at startup for local runs and demos; in production they would run as a deploy step (an EF migration bundle), so the running app needs no rights to change the schema and a failed migration fails the deploy rather than the app's startup. EF Core takes a lock while migrating, so instances starting together don't corrupt the schema either way.
 
+**An audit trail is written in the same transaction as the change.** A SaveChanges interceptor, `AuditInterceptor`, looks at every user and claim the call is about to create, update or delete and adds an `AuditEntries` row for each, holding the entity type and id, the action, the signed-in user taken from the request's `sub` claim, the time and a JSON object of each changed property's old and new value. Because the rows go out in the same SaveChanges call, a change that fails, such as a review that loses the concurrency race, leaves no entry, and one that is saved always has one. Password hashes are recorded as `(redacted)`, and a claim's `Version` token is left out. Self-registration, startup seeding and anything else with no signed-in user is recorded with no actor. Approvers read the trail newest first from `GET /api/audit`, filtered by `entityType` (`ExpenseClaim` or `User`) and `entityId`. Rows are never updated or deleted by the app, though nothing in the database stops someone with write access to the table from doing so.
+
 **State that has to outlive a container lives in the database.** ASP.NET Core signs cookies and antiforgery tokens with data protection keys, which by default sit in the container's file system and vanish on redeploy, signing everyone out. Here they are stored in the database, so a container restart doesn't sign anyone out and more than one instance can share the keys.
 
 **Testing against real databases, not mocks.** EF Core's in-memory provider doesn't behave like a relational database (no constraints, no concurrency tokens, different query translation), so the integration tests use real SQLite and, in CI, real Postgres. The only test double is `FakeTimeProvider`, used by the unit tests for the 90-day submission window. Time comes from `TimeProvider` everywhere, never `DateTime.Now`.
@@ -155,7 +158,6 @@ The longer version of the choices above, and the reasons behind them.
 
 - Encrypt the data protection keys at rest with a certificate or a cloud key vault. They are stored unencrypted today and the app logs a warning saying so.
 - Receipt uploads to blob storage, with a size limit and content-type checks.
-- An audit trail of who changed what, written in the same transaction as the change.
 - Refresh tokens, or better, hand authentication to an identity provider.
 - Multi-currency reporting with exchange rates. Totals are grouped by currency for now and never converted.
 - TLS is expected to end at a load balancer or reverse proxy, so the app doesn't redirect to HTTPS itself.
@@ -169,9 +171,9 @@ src/
   Tally.Domain/            entities, value objects, Result and Error; no dependencies
   Tally.Web/
     Api/                   minimal API endpoints and problem-details mapping
-    Application/           ClaimService, AuthService, request and response types
+    Application/           ClaimService, AuthService, AuditService, request and response types
     Infrastructure/Auth/   cookie and JWT setup, token issuing, policies
-    Infrastructure/Data/   DbContext, provider subclasses, migrations, startup migration and seeding
+    Infrastructure/Data/   DbContext, provider subclasses, migrations, startup migration and seeding, audit interceptor
     Infrastructure/Telemetry/  OpenTelemetry setup, the Tally trace source and business metrics
     Pages/                 Razor Pages UI
 tests/

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Tally.Domain;
+using Tally.Web.Infrastructure.Data.Audit;
 
 namespace Tally.Web.Application;
 
@@ -98,3 +99,12 @@ public sealed record PageQuery(int Page = 1, int PageSize = 20)
     public int SafePage => Math.Max(1, Page);
     public int SafePageSize => Math.Clamp(PageSize, 1, MaxPageSize);
 }
+
+public sealed record AuditEntryResponse(
+    long Id,
+    string EntityType,
+    Guid EntityId,
+    AuditAction Action,
+    Guid? ActorId,
+    DateTime OccurredAtUtc,
+    IReadOnlyDictionary<string, AuditChange> Changes);
