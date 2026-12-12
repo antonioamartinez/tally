@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Tally.Domain;
 using Tally.Web.Infrastructure.Auth;
+using Tally.Web.Infrastructure.Data.Audit;
 
 namespace Tally.Web.Infrastructure.Data;
 
@@ -24,6 +25,9 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
 
     /// <summary>Hashes of issued refresh tokens, with their family, expiry and use.</summary>
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
+    /// <summary>Who created, changed or deleted each user and claim, and when.</summary>
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -76,6 +80,19 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
             token.HasIndex(t => t.TokenHash).IsUnique();
             token.HasIndex(t => t.FamilyId);
             token.HasOne<User>().WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AuditEntry>(audit =>
+        {
+            audit.ToTable("AuditEntries");
+            audit.HasKey(a => a.Id);
+            audit.Property(a => a.Id).ValueGeneratedOnAdd();
+            audit.Property(a => a.EntityType).HasMaxLength(50).IsRequired();
+            audit.Property(a => a.Action).HasConversion<string>().HasMaxLength(10);
+            audit.Property(a => a.Changes).IsRequired();
+
+            // Supports "the history of one claim or user, newest first".
+            audit.HasIndex(a => new { a.EntityType, a.EntityId, a.Id });
         });
     }
 
