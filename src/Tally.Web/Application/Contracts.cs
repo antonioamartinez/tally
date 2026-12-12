@@ -101,7 +101,21 @@ public interface IPagedView
 
 public sealed record PagedResponse<T>(IReadOnlyList<T> Items, int Page, int PageSize, int TotalCount) : IPagedView;
 
-public sealed record CategoryTotal(ExpenseCategory Category, string Currency, decimal Total, int ClaimCount);
+/// <summary>
+/// Approved spend in one category and currency. <see cref="BaseTotal"/> is the same spend
+/// converted into <see cref="BaseCurrency"/> at the current rate, so rows can be added up.
+/// </summary>
+public sealed record CategoryTotal(
+    ExpenseCategory Category, string Currency, decimal Total, int ClaimCount, string BaseCurrency, decimal BaseTotal);
+
+public sealed record ExchangeRateResponse(
+    string Currency, string BaseCurrency, decimal RateToBase, DateTime UpdatedAtUtc, Guid? UpdatedById);
+
+public sealed class UpdateExchangeRateRequest
+{
+    [Required]
+    public decimal? RateToBase { get; set; }
+}
 
 public sealed record PageQuery(int Page = 1, int PageSize = 20)
 {

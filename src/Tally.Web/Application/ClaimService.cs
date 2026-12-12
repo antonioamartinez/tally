@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Tally.Domain;
 using Tally.Web.Infrastructure.Auth;
 using Tally.Web.Infrastructure.Data;
@@ -11,7 +12,11 @@ namespace Tally.Web.Application;
 /// front doors get the same rules, logging and concurrency handling.
 /// </summary>
 public sealed partial class ClaimService(
-    TallyDbContext db, TimeProvider clock, TallyMetrics metrics, ILogger<ClaimService> logger)
+    TallyDbContext db,
+    TimeProvider clock,
+    TallyMetrics metrics,
+    IOptions<ReportingOptions> reporting,
+    ILogger<ClaimService> logger)
 {
     private static readonly Error ClaimNotFound = Error.NotFound("claim.not_found", "Claim not found.");
 
@@ -96,7 +101,7 @@ public sealed partial class ClaimService(
     public Task<Result<ClaimResponse>> WithdrawAsync(CurrentUser user, Guid id, CancellationToken ct) =>
         TransitionAsync(user, id, claim => claim.Withdraw(user.Id), "claim.withdraw", "withdrawn", ct);
 
-    public async Task<IReadOnlyList<CategoryTotal>> ApprovedTotalsAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    public async Task<Result<IReadOnlyList<CategoryTotal>>> ApprovedTotalsAsync(DateOnly from, DateOnly to, CancellationToken ct)
     {
         var totals = await db.Claims
             .Where(c => c.Status == ClaimStatus.Approved && c.IncurredOn >= from && c.IncurredOn <= to)
@@ -110,10 +115,36 @@ public sealed partial class ClaimService(
             })
             .ToListAsync(ct);
 
-        return totals
-            .OrderBy(t => t.Category).ThenBy(t => t.Currency)
-            .Select(t => new CategoryTotal(t.Category, t.Currency, Money.ToAmount(t.MinorUnits, t.Currency), t.Count))
-            .ToList();
+        var baseCurrency = reporting.Value.BaseCurrency;
+        var currencies = totals.Select(t => t.Currency).Distinct().ToList();
+        var rates = await db.ExchangeRates.AsNoTracking()
+            .Where(r => currencies.Contains(r.Currency))
+            .ToDictionaryAsync(r => r.Currency, ct);
+
+        var rows = new List<CategoryTotal>();
+        foreach (var t in totals.OrderBy(t => t.Category).ThenBy(t => t.Currency))
+        {
+            var amount = Money.ToAmount(t.MinorUnits, t.Currency);
+            decimal baseTotal;
+            if (t.Currency == baseCurrency)
+            {
+                baseTotal = amount;
+            }
+            else if (rates.TryGetValue(t.Currency, out var rate) && rate.BaseCurrency == baseCurrency)
+            {
+                baseTotal = rate.ToBase(amount, baseCurrency);
+            }
+            else
+            {
+                // A rate set against another base, such as the seeded USD rates after the base
+                // currency changed, would convert into the wrong currency.
+                return Error.Conflict("report.rate_missing", $"There is no exchange rate from {t.Currency} to {baseCurrency}.");
+            }
+
+            rows.Add(new CategoryTotal(t.Category, t.Currency, amount, t.Count, baseCurrency, baseTotal));
+        }
+
+        return rows;
     }
 
     private async Task<Result<ClaimResponse>> TransitionAsync(

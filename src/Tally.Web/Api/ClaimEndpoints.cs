@@ -32,7 +32,7 @@ public static class ClaimEndpoints
         api.MapGet("/reports/approved-totals", ApprovedTotals)
             .RequireAuthorization(Policies.Approver)
             .WithTags("Reports")
-            .WithSummary("Approved spend by category and currency for a date range");
+            .WithSummary("Approved spend by category and currency for a date range, with each row also converted into the base currency");
 
         return api;
     }
@@ -78,7 +78,8 @@ public static class ClaimEndpoints
             return Error.Validation("report.range_invalid", "'from' must be on or before 'to'.").ToProblem();
         }
 
-        return TypedResults.Ok(await service.ApprovedTotalsAsync(from, to, ct));
+        var totals = await service.ApprovedTotalsAsync(from, to, ct);
+        return totals.IsSuccess ? TypedResults.Ok(totals.Value) : totals.Error!.ToProblem();
     }
 
     private static Results<Ok<ClaimResponse>, ProblemHttpResult> Respond(Result<ClaimResponse> result) =>

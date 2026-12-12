@@ -17,6 +17,9 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
     public DbSet<User> Users => Set<User>();
     public DbSet<ExpenseClaim> Claims => Set<ExpenseClaim>();
 
+    /// <summary>The rate from each supported currency into the reporting base currency.</summary>
+    public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
+
     /// <summary>What each attached receipt is; the files themselves are in receipt storage.</summary>
     public DbSet<Receipt> Receipts => Set<Receipt>();
 
@@ -73,6 +76,26 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
             // Supports "my claims, newest first" and "the review queue, oldest first".
             claim.HasIndex(c => new { c.SubmitterId, c.SubmittedAtUtc });
             claim.HasIndex(c => new { c.Status, c.SubmittedAtUtc });
+        });
+
+        modelBuilder.Entity<ExchangeRate>(rate =>
+        {
+            rate.ToTable("ExchangeRates");
+            rate.HasKey(r => r.Currency);
+            rate.Property(r => r.Currency).HasMaxLength(3).IsFixedLength();
+            rate.Property(r => r.BaseCurrency).HasMaxLength(3).IsFixedLength();
+            rate.Property(r => r.RateToBase).HasPrecision(18, ExchangeRate.MaxDecimalPlaces);
+
+            // Starting values so reports work out of the box, in units of USD. They are rough
+            // placeholders, not market rates: an approver sets real ones through the API.
+            var seededAt = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
+            rate.HasData(
+                new { Currency = "USD", BaseCurrency = "USD", RateToBase = 1m, UpdatedAtUtc = seededAt },
+                new { Currency = "EUR", BaseCurrency = "USD", RateToBase = 1.10m, UpdatedAtUtc = seededAt },
+                new { Currency = "GBP", BaseCurrency = "USD", RateToBase = 1.27m, UpdatedAtUtc = seededAt },
+                new { Currency = "CAD", BaseCurrency = "USD", RateToBase = 0.72m, UpdatedAtUtc = seededAt },
+                new { Currency = "AUD", BaseCurrency = "USD", RateToBase = 0.66m, UpdatedAtUtc = seededAt },
+                new { Currency = "JPY", BaseCurrency = "USD", RateToBase = 0.0067m, UpdatedAtUtc = seededAt });
         });
 
         modelBuilder.Entity<Receipt>(receipt =>
