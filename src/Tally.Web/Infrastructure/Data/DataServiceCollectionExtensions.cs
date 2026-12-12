@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Tally.Web.Infrastructure.Data.Audit;
 
 namespace Tally.Web.Infrastructure.Data;
 
@@ -16,13 +17,16 @@ public static class DataServiceCollectionExtensions
         var connectionString = configuration.GetConnectionString("Tally")
             ?? throw new InvalidOperationException("Connection string 'Tally' is not configured.");
 
+        services.AddHttpContextAccessor();
+        services.AddSingleton<AuditInterceptor>();
+
         // Services depend on the abstract TallyDbContext; the provider picks the concrete type.
         _ = options.Provider switch
         {
             DatabaseProvider.Sqlite => services.AddDbContext<TallyDbContext, SqliteTallyDbContext>(
-                o => o.UseSqlite(connectionString)),
+                (sp, o) => o.UseSqlite(connectionString).AddInterceptors(sp.GetRequiredService<AuditInterceptor>())),
             DatabaseProvider.Postgres => services.AddDbContext<TallyDbContext, PostgresTallyDbContext>(
-                o => o.UseNpgsql(connectionString)),
+                (sp, o) => o.UseNpgsql(connectionString).AddInterceptors(sp.GetRequiredService<AuditInterceptor>())),
             _ => throw new InvalidOperationException($"Unsupported database provider '{options.Provider}'."),
         };
 
