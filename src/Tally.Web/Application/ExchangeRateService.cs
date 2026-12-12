@@ -36,8 +36,11 @@ public sealed partial class ExchangeRateService(
         return ToResponse(rate);
     }
 
+    // The base currency's own rate is always 1; every other row shows the base it was set against.
     private ExchangeRateResponse ToResponse(ExchangeRate r) =>
-        new(r.Currency, options.Value.BaseCurrency, r.Currency == options.Value.BaseCurrency ? 1m : r.RateToBase, r.UpdatedAtUtc, r.UpdatedById);
+        r.Currency == options.Value.BaseCurrency
+            ? new(r.Currency, r.Currency, 1m, r.UpdatedAtUtc, r.UpdatedById)
+            : new(r.Currency, r.BaseCurrency, r.RateToBase, r.UpdatedAtUtc, r.UpdatedById);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Exchange rate for {Currency} set to {Rate} by {UserId}")]
     private static partial void LogUpdated(ILogger logger, string currency, decimal rate, Guid userId);

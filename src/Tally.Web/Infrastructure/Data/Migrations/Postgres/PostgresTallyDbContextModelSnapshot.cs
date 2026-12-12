@@ -49,6 +49,12 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
                         .HasColumnType("character(3)")
                         .IsFixedLength();
 
+                    b.Property<string>("BaseCurrency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character(3)")
+                        .IsFixedLength();
+
                     b.Property<decimal>("RateToBase")
                         .HasPrecision(18, 8)
                         .HasColumnType("numeric(18,8)");
@@ -67,36 +73,42 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
                         new
                         {
                             Currency = "USD",
+                            BaseCurrency = "USD",
                             RateToBase = 1m,
                             UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
                         new
                         {
                             Currency = "EUR",
+                            BaseCurrency = "USD",
                             RateToBase = 1.10m,
                             UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
                         new
                         {
                             Currency = "GBP",
+                            BaseCurrency = "USD",
                             RateToBase = 1.27m,
                             UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
                         new
                         {
                             Currency = "CAD",
+                            BaseCurrency = "USD",
                             RateToBase = 0.72m,
                             UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
                         new
                         {
                             Currency = "AUD",
+                            BaseCurrency = "USD",
                             RateToBase = 0.66m,
                             UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
                         new
                         {
                             Currency = "JPY",
+                            BaseCurrency = "USD",
                             RateToBase = 0.0067m,
                             UpdatedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc)
                         });

@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Tally.Domain;
 using Tally.Web.Application;
 
@@ -58,6 +60,31 @@ public sealed class ExchangeRateTests(TallyAppFactory app) : IClassFixture<Tally
     }
 
     [Fact]
+    public async Task After_the_base_currency_changes_rates_set_against_the_old_base_count_as_missing()
+    {
+        await using var database = new TallyAppFactory();
+        using var euroBased = database.WithWebHostBuilder(b => b.UseSetting("Reporting:BaseCurrency", "EUR"));
+        var employee = await SignedIn(euroBased, await database.CreateUserAsync());
+        var approver = await SignedIn(euroBased, await database.CreateUserAsync(UserRole.Approver));
+
+        var created = await employee.PostAsJsonAsync(
+            "/api/claims", new { description = "Taxi", category = "Travel", amount = 10m, currency = "USD", incurredOn = Today }, Ct);
+        var claim = await created.ReadAsync<ClaimResponse>(HttpStatusCode.Created);
+        await (await approver.PostAsJsonAsync($"/api/claims/{claim.Id}/approve", new { }, Ct)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+        var url = $"/api/reports/approved-totals?from={Today.AddDays(-1):yyyy-MM-dd}&to={Today:yyyy-MM-dd}";
+
+        // The seeded USD rate is 1 USD per USD, not a rate into EUR.
+        await (await approver.GetAsync(url, Ct)).ShouldBeProblemAsync(HttpStatusCode.Conflict, "report.rate_missing");
+
+        var updated = await (await approver.PutAsJsonAsync("/api/exchange-rates/USD", new { rateToBase = 0.92m }, Ct))
+            .ReadAsync<ExchangeRateResponse>(HttpStatusCode.OK);
+        Assert.Equal("EUR", updated.BaseCurrency);
+
+        var totals = await (await approver.GetAsync(url, Ct)).ReadAsync<List<CategoryTotal>>(HttpStatusCode.OK);
+        Assert.Equal([new CategoryTotal(ExpenseCategory.Travel, "USD", 10m, 1, "EUR", 9.20m)], totals);
+    }
+
+    [Fact]
     public async Task The_base_currency_rate_is_fixed_and_bad_rates_are_refused()
     {
         var approver = await app.ClientForAsync(await app.CreateUserAsync(UserRole.Approver));
@@ -78,5 +105,14 @@ public sealed class ExchangeRateTests(TallyAppFactory app) : IClassFixture<Tally
         var response = await employee.PutAsJsonAsync("/api/exchange-rates/EUR", new { rateToBase = 5m }, Ct);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    private async Task<HttpClient> SignedIn(WebApplicationFactory<Program> host, TestUser user)
+    {
+        var client = host.CreateClient();
+        var tokens = await (await client.PostAsJsonAsync("/api/auth/token", new { user.Email, Password = TallyAppFactory.Password }, Ct))
+            .ReadAsync<TokenResponse>(HttpStatusCode.OK);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        return client;
     }
 }

@@ -1,8 +1,9 @@
 namespace Tally.Domain;
 
 /// <summary>
-/// How many units of the base currency one unit of <see cref="Currency"/> is worth. Reports use
-/// it to turn approved amounts into one total. Rates are edited by hand; there is no feed and
+/// How many units of <see cref="BaseCurrency"/> one unit of <see cref="Currency"/> is worth.
+/// Reports use it to turn approved amounts into one total, and only while its base currency is
+/// the one reports are configured for. Rates are edited by hand; there is no feed and
 /// no history, so a report always uses the rate as it stands now.
 /// </summary>
 public sealed class ExchangeRate
@@ -13,22 +14,29 @@ public sealed class ExchangeRate
     private ExchangeRate() { } // EF Core
 
     public string Currency { get; private set; } = string.Empty;
+
+    /// <summary>The currency the rate is in units of; written each time the rate is set.</summary>
+    public string BaseCurrency { get; private set; } = string.Empty;
+
     public decimal RateToBase { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }
 
     /// <summary>Who set the rate; null for the seeded rates.</summary>
     public Guid? UpdatedById { get; private set; }
 
-    public static Result<ExchangeRate> Create(string currency, decimal rateToBase, DateTime updatedAtUtc)
+    public static Result<ExchangeRate> Create(string currency, string baseCurrency, decimal rateToBase, DateTime updatedAtUtc)
     {
-        if (!Money.SupportedCurrencies.Contains(currency))
+        foreach (var code in new[] { currency, baseCurrency })
         {
-            return Error.Validation("money.currency_unsupported", $"Currency '{currency}' is not supported.");
+            if (!Money.SupportedCurrencies.Contains(code))
+            {
+                return Error.Validation("money.currency_unsupported", $"Currency '{code}' is not supported.");
+            }
         }
 
         var check = Validate(rateToBase);
         return check.IsSuccess
-            ? new ExchangeRate { Currency = currency, RateToBase = rateToBase, UpdatedAtUtc = updatedAtUtc }
+            ? new ExchangeRate { Currency = currency, BaseCurrency = baseCurrency, RateToBase = rateToBase, UpdatedAtUtc = updatedAtUtc }
             : check.Error!;
     }
 
@@ -46,6 +54,7 @@ public sealed class ExchangeRate
         }
 
         RateToBase = rateToBase;
+        BaseCurrency = baseCurrency;
         UpdatedById = updatedById;
         UpdatedAtUtc = clock.GetUtcNow().UtcDateTime;
         return Result.Success();

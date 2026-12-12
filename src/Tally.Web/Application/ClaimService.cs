@@ -130,12 +130,14 @@ public sealed partial class ClaimService(
             {
                 baseTotal = amount;
             }
-            else if (rates.TryGetValue(t.Currency, out var rate))
+            else if (rates.TryGetValue(t.Currency, out var rate) && rate.BaseCurrency == baseCurrency)
             {
                 baseTotal = rate.ToBase(amount, baseCurrency);
             }
             else
             {
+                // A rate set against another base, such as the seeded USD rates after the base
+                // currency changed, would convert into the wrong currency.
                 return Error.Conflict("report.rate_missing", $"There is no exchange rate from {t.Currency} to {baseCurrency}.");
             }
 

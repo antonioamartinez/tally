@@ -18,6 +18,7 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Sqlite
                 columns: table => new
                 {
                     Currency = table.Column<string>(type: "TEXT", fixedLength: true, maxLength: 3, nullable: false),
+                    BaseCurrency = table.Column<string>(type: "TEXT", fixedLength: true, maxLength: 3, nullable: false),
                     RateToBase = table.Column<decimal>(type: "TEXT", precision: 18, scale: 8, nullable: false),
                     UpdatedAtUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
                     UpdatedById = table.Column<Guid>(type: "TEXT", nullable: true)
@@ -29,15 +30,15 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Sqlite
 
             migrationBuilder.InsertData(
                 table: "ExchangeRates",
-                columns: new[] { "Currency", "RateToBase", "UpdatedAtUtc", "UpdatedById" },
+                columns: new[] { "Currency", "BaseCurrency", "RateToBase", "UpdatedAtUtc", "UpdatedById" },
                 values: new object[,]
                 {
-                    { "AUD", 0.66m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
-                    { "CAD", 0.72m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
-                    { "EUR", 1.10m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
-                    { "GBP", 1.27m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
-                    { "JPY", 0.0067m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
-                    { "USD", 1m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null }
+                    { "AUD", "USD", 0.66m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
+                    { "CAD", "USD", 0.72m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
+                    { "EUR", "USD", 1.10m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
+                    { "GBP", "USD", 1.27m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
+                    { "JPY", "USD", 0.0067m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null },
+                    { "USD", "USD", 1m, new DateTime(2026, 12, 12, 0, 0, 0, 0, DateTimeKind.Utc), null }
                 });
         }
 
