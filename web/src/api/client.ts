@@ -31,8 +31,15 @@ export interface ApiClientOptions {
     /** Prefix for every path. Empty means same origin, which is how both dev and compose run. */
     baseUrl?: string;
     getToken: () => string | null;
-    /** Called on any 401, so the app can drop an expired token and show sign-in. */
+    /** Called on a 401 that a refresh couldn't fix, so the app can drop its tokens and show sign-in. */
     onUnauthorized?: () => void;
+    /**
+     * Called on a 401 for a request that carried a token. Resolves true once a new access token
+     * is in place, and the request is then sent once more. Resolves false when the refresh token
+     * was refused, which signs the user out. Rejects when the refresh failed for another reason,
+     * and the request then fails with that error without signing out.
+     */
+    refreshSession?: () => Promise<boolean>;
     fetch?: typeof fetch;
 }
 
@@ -42,7 +49,13 @@ export function createApiClient(options: ApiClientOptions) {
     const baseUrl = options.baseUrl ?? "";
     const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
 
-    async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+    async function request<T>(
+        method: string,
+        path: string,
+        body?: unknown,
+        query?: Query,
+        canRefresh = true,
+    ): Promise<T> {
         const url = new URL(baseUrl + path, "http://placeholder");
         for (const [key, value] of Object.entries(query ?? {})) {
             if (value !== undefined) url.searchParams.set(key, String(value));
@@ -59,6 +72,12 @@ export function createApiClient(options: ApiClientOptions) {
             body: body === undefined ? null : JSON.stringify(body),
         });
 
+        if (response.status === 401 && token && canRefresh && options.refreshSession) {
+            // Another request may already have swapped in a new token while this one was out.
+            const renewed = options.getToken() !== token || (await options.refreshSession());
+            if (renewed) return request<T>(method, path, body, query, false);
+        }
+
         if (response.status === 401) options.onUnauthorized?.();
         if (!response.ok) throw new ApiError(response.status, await readProblem(response));
         if (response.status === 204) return undefined as T;
@@ -68,6 +87,8 @@ export function createApiClient(options: ApiClientOptions) {
     return {
         signIn: (email: string, password: string) =>
             request<TokenResponse>("POST", "/api/auth/token", { email, password }),
+        refresh: (refreshToken: string) =>
+            request<TokenResponse>("POST", "/api/auth/refresh", { refreshToken }, undefined, false),
         me: () => request<UserResponse>("GET", "/api/auth/me"),
         listMyClaims: (params: { status?: ClaimStatus; page?: number; pageSize?: number } = {}) =>
             request<PagedResponse<ClaimResponse>>("GET", "/api/claims", undefined, params),

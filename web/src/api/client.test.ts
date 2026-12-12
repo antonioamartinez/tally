@@ -83,6 +83,41 @@ describe("createApiClient", () => {
         expect((error as ApiError).fieldErrors).toEqual({ Amount: ["Too large."] });
     });
 
+    it("refreshes the session on a 401 and sends the request once more", async () => {
+        let token = "expired";
+        let calls = 0;
+        const fetch = fakeFetch({
+            "GET /api/auth/me": (init) => {
+                calls++;
+                const auth = (init.headers as Record<string, string>).authorization;
+                return auth === "Bearer fresh" ? json({ id: "u1" }) : new Response(null, { status: 401 });
+            },
+        });
+        const onUnauthorized = vi.fn();
+        const refreshSession = vi.fn(() => {
+            token = "fresh";
+            return Promise.resolve(true);
+        });
+        const api = createApiClient({ getToken: () => token, onUnauthorized, refreshSession, fetch });
+
+        await expect(api.me()).resolves.toMatchObject({ id: "u1" });
+        expect(refreshSession).toHaveBeenCalledOnce();
+        expect(calls).toBe(2);
+        expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+
+    it("signs out when the refresh fails, without trying again", async () => {
+        const onUnauthorized = vi.fn();
+        const refreshSession = vi.fn(() => Promise.resolve(false));
+        const fetch = fakeFetch({ "GET /api/auth/me": () => new Response(null, { status: 401 }) });
+        const api = createApiClient({ getToken: () => "expired", onUnauthorized, refreshSession, fetch });
+
+        await expect(api.me()).rejects.toMatchObject({ status: 401 });
+        expect(refreshSession).toHaveBeenCalledOnce();
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(onUnauthorized).toHaveBeenCalledOnce();
+    });
+
     it("reports a 401 so the app can sign out", async () => {
         const onUnauthorized = vi.fn();
         const fetch = fakeFetch({ "GET /api/auth/me": () => new Response(null, { status: 401 }) });
