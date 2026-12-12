@@ -63,7 +63,7 @@ Consequences. The integration suite runs unchanged against either database. Addi
 
 Context. The API and its OpenAPI document existed for clients other than the server-rendered pages, but nothing exercised them the way an independent front end would.
 
-Decision. `web/` is a Vite, React and TypeScript app that uses only `/api` endpoints through a hand-written typed client. In development Vite proxies `/api`; in containers nginx serves the build and proxies `/api`, so the browser always sees one origin and the API needs no CORS policy. The bearer token stays in memory, not in browser storage.
+Decision. `web/` is a Vite, React and TypeScript app that uses only `/api` endpoints through a hand-written typed client. In development Vite proxies `/api`; in containers nginx serves the build and proxies `/api`, so the browser always sees one origin and the API needs no CORS policy. The bearer token and refresh token stay in memory, not in browser storage.
 
 Consequences. The client has its own lint, type check, tests and CI job, but its tests run against a fake `fetch`, so nothing in CI catches drift between the client and the real API. The response types in `web/src/api/types.ts` are kept in step with `Application/Contracts.cs` by hand. Generating them from `/openapi/v1.json`, or a smoke test of the built client against the API container, is the next step if the API grows. Reloading the page signs the user out.
 

@@ -30,7 +30,18 @@ public sealed class LoginRequest
 
 public sealed record RegisterResponse(string Message);
 
-public sealed record TokenResponse(string AccessToken, DateTime ExpiresAtUtc, string TokenType = "Bearer");
+public sealed class RefreshRequest
+{
+    [Required, MaxLength(100)]
+    public string RefreshToken { get; set; } = string.Empty;
+}
+
+public sealed record TokenResponse(
+    string AccessToken,
+    DateTime ExpiresAtUtc,
+    string RefreshToken,
+    DateTime RefreshTokenExpiresAtUtc,
+    string TokenType = "Bearer");
 
 public sealed record UserResponse(Guid Id, string Email, string DisplayName, UserRole Role);
 
