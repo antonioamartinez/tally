@@ -13,6 +13,8 @@ public sealed partial class ReceiptService(
     private static readonly Error ClaimNotFound = Error.NotFound("claim.not_found", "Claim not found.");
     private static readonly Error ReceiptNotFound = Error.NotFound("receipt.not_found", "This claim has no receipt.");
     private static readonly Error AlreadyAttached = Error.Conflict("receipt.already_attached", "This claim already has a receipt.");
+    private static readonly Error ClaimChanged = Error.Conflict(
+        "claim.concurrent_update", "Someone else changed this claim while the receipt was uploading. Reload it and try again.");
 
     /// <summary>
     /// Checks and stores a receipt. <paramref name="content"/> must be seekable: its first bytes
@@ -21,7 +23,9 @@ public sealed partial class ReceiptService(
     public async Task<Result<ReceiptResponse>> AttachAsync(
         CurrentUser user, Guid claimId, string? fileName, string? contentType, long sizeBytes, Stream content, CancellationToken ct)
     {
-        var claim = await db.Claims.AsNoTracking().SingleOrDefaultAsync(c => c.Id == claimId, ct);
+        // Tracked, so the save below can check the claim's version and refuse a claim that was
+        // approved, rejected or withdrawn while the file was being stored.
+        var claim = await db.Claims.SingleOrDefaultAsync(c => c.Id == claimId, ct);
         if (claim is null || (claim.SubmitterId != user.Id && !user.IsApprover))
         {
             return ClaimNotFound;
@@ -47,15 +51,31 @@ public sealed partial class ReceiptService(
         await store.SaveAsync(receipt.Value.StorageKey, content, receipt.Value.ContentType, ct);
 
         db.Receipts.Add(receipt.Value);
+
+        // Writes the claim's unchanged version with the claim's version as the condition, so the
+        // insert fails if the claim changed since it was read.
+        db.Entry(claim).Property(c => c.Version).IsModified = true;
         try
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (Exception ex)
         {
-            // Lost a race with another upload for the same claim; the unique index decided.
+            // Nothing refers to the stored file unless the save succeeded. CancellationToken.None,
+            // because a cancelled request must still clean up.
             await store.DeleteAsync(receipt.Value.StorageKey, CancellationToken.None);
-            return AlreadyAttached;
+            if (ex is DbUpdateConcurrencyException)
+            {
+                return ClaimChanged;
+            }
+
+            // Lost a race with another upload for the same claim; the unique index decided.
+            if (ex is DbUpdateException && await db.Receipts.AnyAsync(r => r.ClaimId == claimId, CancellationToken.None))
+            {
+                return AlreadyAttached;
+            }
+
+            throw;
         }
 
         LogAttached(logger, receipt.Value.Id, claimId, user.Id);

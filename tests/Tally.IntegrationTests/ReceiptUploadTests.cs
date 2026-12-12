@@ -1,8 +1,15 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Tally.Domain;
 using Tally.Web.Application;
+using Tally.Web.Infrastructure.Auth;
+using Tally.Web.Infrastructure.Data;
+using Tally.Web.Infrastructure.Storage;
 
 namespace Tally.IntegrationTests;
 
@@ -94,6 +101,73 @@ public sealed class ReceiptUploadTests(TallyAppFactory app) : IClassFixture<Tall
         await response.ShouldBeProblemAsync(HttpStatusCode.BadRequest, "receipt.too_large");
     }
 
+    [Fact]
+    public async Task A_claim_approved_while_the_file_is_stored_gets_no_receipt_and_the_file_is_removed()
+    {
+        var owner = await app.CreateUserAsync();
+        var employee = await app.ClientForAsync(owner);
+        var approver = await app.ClientForAsync(await app.CreateUserAsync(UserRole.Approver));
+        var claim = await Submit(employee);
+
+        // The approval lands after the service has read the pending claim and stored the file.
+        var store = new MemoryStore
+        {
+            AfterSave = async () => await (await approver.PostAsJsonAsync($"/api/claims/{claim.Id}/approve", new { }, Ct))
+                .ShouldHaveStatusAsync(HttpStatusCode.OK),
+        };
+        await using var scope = app.Services.CreateAsyncScope();
+        var result = await Attach(scope.ServiceProvider.GetRequiredService<TallyDbContext>(), store, owner, claim.Id, Ct);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("claim.concurrent_update", result.Error!.Code);
+        Assert.Empty(store.Files);
+        Assert.False(await app.WithDbAsync(db => db.Receipts.AnyAsync(r => r.ClaimId == claim.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task A_save_failure_that_is_not_a_duplicate_is_rethrown_and_the_file_is_removed()
+    {
+        var owner = await app.CreateUserAsync();
+        var claim = await Submit(await app.ClientForAsync(owner));
+        using var failing = app.WithWebHostBuilder(b => b.ConfigureServices(s =>
+        {
+            s.ConfigureDbContext<SqliteTallyDbContext>(o => o.AddInterceptors(new FailReceiptInsert()));
+            s.ConfigureDbContext<PostgresTallyDbContext>(o => o.AddInterceptors(new FailReceiptInsert()));
+        }));
+        var store = new MemoryStore();
+
+        await using var scope = failing.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TallyDbContext>();
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => Attach(db, store, owner, claim.Id, Ct));
+
+        Assert.Equal(FailReceiptInsert.Message, error.Message);
+        Assert.Empty(store.Files);
+    }
+
+    [Fact]
+    public async Task A_request_cancelled_during_the_save_leaves_no_stored_file()
+    {
+        var owner = await app.CreateUserAsync();
+        var claim = await Submit(await app.ClientForAsync(owner));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        // The client goes away after the file is stored and before the row is saved.
+        var store = new MemoryStore { AfterSave = () => cancel.CancelAsync() };
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TallyDbContext>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Attach(db, store, owner, claim.Id, cancel.Token));
+
+        Assert.Empty(store.Files);
+        Assert.False(await app.WithDbAsync(db => db.Receipts.AnyAsync(r => r.ClaimId == claim.Id, Ct)));
+    }
+
+    private static Task<Result<ReceiptResponse>> Attach(TallyDbContext db, IReceiptStore store, TestUser owner, Guid claimId, CancellationToken ct)
+    {
+        var service = new ReceiptService(db, store, TimeProvider.System, NullLogger<ReceiptService>.Instance);
+        return service.AttachAsync(
+            new CurrentUser(owner.Id, owner.Role), claimId, "taxi.pdf", "application/pdf", Pdf.Length, new MemoryStream(Pdf), ct);
+    }
+
     private async Task<HttpResponseMessage> Upload(HttpClient client, Guid claimId, byte[] bytes, string contentType, string fileName = "receipt.pdf")
     {
         using var form = new MultipartFormDataContent();
@@ -114,5 +188,50 @@ public sealed class ReceiptUploadTests(TallyAppFactory app) : IClassFixture<Tall
             incurredOn = Today,
         }, Ct);
         return await response.ReadAsync<ClaimResponse>(HttpStatusCode.Created);
+    }
+
+    /// <summary>Keeps files in memory and can run something right after a file is stored.</summary>
+    private sealed class MemoryStore : IReceiptStore
+    {
+        public Dictionary<string, byte[]> Files { get; } = [];
+
+        public Func<Task>? AfterSave { get; init; }
+
+        public async Task SaveAsync(string key, Stream content, string contentType, CancellationToken ct)
+        {
+            using var copy = new MemoryStream();
+            await content.CopyToAsync(copy, ct);
+            Files.Add(key, copy.ToArray());
+            if (AfterSave is not null)
+            {
+                await AfterSave();
+            }
+        }
+
+        public Task<Stream?> OpenReadAsync(string key, CancellationToken ct) =>
+            Task.FromResult<Stream?>(Files.TryGetValue(key, out var bytes) ? new MemoryStream(bytes) : null);
+
+        public Task DeleteAsync(string key, CancellationToken ct)
+        {
+            Files.Remove(key);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Fails any save that inserts a receipt, the way a lost connection or a broken constraint would.</summary>
+    private sealed class FailReceiptInsert : SaveChangesInterceptor
+    {
+        public const string Message = "Simulated database failure.";
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<Receipt>().Any(e => e.State == EntityState.Added))
+            {
+                throw new DbUpdateException(Message);
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
     }
 }
