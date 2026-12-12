@@ -35,7 +35,9 @@ export interface ApiClientOptions {
     onUnauthorized?: () => void;
     /**
      * Called on a 401 for a request that carried a token. Resolves true once a new access token
-     * is in place, and the request is then sent once more.
+     * is in place, and the request is then sent once more. Resolves false when the refresh token
+     * was refused, which signs the user out. Rejects when the refresh failed for another reason,
+     * and the request then fails with that error without signing out.
      */
     refreshSession?: () => Promise<boolean>;
     fetch?: typeof fetch;

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { createApiClient, type ApiClient } from "../api/client";
+import { ApiError, createApiClient, type ApiClient } from "../api/client";
 import type { UserResponse } from "../api/types";
 
 interface Session {
@@ -56,7 +56,12 @@ export function SessionProvider({ children, fetchImpl }: { children: ReactNode; 
                             tokens.set(issued.accessToken, issued.refreshToken);
                             return true;
                         },
-                        () => false,
+                        (error: unknown) => {
+                            // Only a 401 means the refresh token is no good. A rate limit, a server
+                            // error or a dropped connection fails the request but keeps the tokens.
+                            if (error instanceof ApiError && error.status === 401) return false;
+                            throw error;
+                        },
                     )
                     .finally(() => {
                         refreshing = null;
