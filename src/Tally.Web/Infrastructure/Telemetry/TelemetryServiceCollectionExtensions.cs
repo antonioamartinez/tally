@@ -1,4 +1,5 @@
 using System.Reflection;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -15,7 +16,8 @@ public static class TelemetryServiceCollectionExtensions
 
         services.AddSingleton<TallyMetrics>();
 
-        services.AddOpenTelemetry()
+        var telemetry = services.AddOpenTelemetry();
+        telemetry
             .ConfigureResource(r => r.AddService(TallyTelemetry.ServiceName, serviceVersion: version))
             .WithTracing(tracing =>
             {
@@ -47,6 +49,14 @@ public static class TelemetryServiceCollectionExtensions
                     _ => metrics,
                 };
             });
+
+        // Logs already go to the console. Over OTLP they also reach the backend, carrying the
+        // trace and span ids of the request that wrote them, so a trace links to its logs. The
+        // formatted message is sent as well; otherwise the backend shows only the template.
+        if (options.Exporter == TelemetryExporter.Otlp)
+        {
+            telemetry.WithLogging(logging => logging.AddOtlpExporter(), o => o.IncludeFormattedMessage = true);
+        }
 
         return services;
     }

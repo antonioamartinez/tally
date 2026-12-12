@@ -19,6 +19,6 @@ output "registry_login_server" {
 }
 
 output "application_insights_name" {
-  description = "Application Insights resource that receives traces and metrics."
+  description = "Application Insights resource that receives traces, metrics and logs."
   value       = azurerm_application_insights.tally.name
 }

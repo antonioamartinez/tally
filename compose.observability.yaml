@@ -1,4 +1,4 @@
-# Adds the standalone .NET Aspire dashboard and sends the app's traces and metrics to it.
+# Adds the standalone .NET Aspire dashboard and sends the app's traces, metrics and logs to it.
 #   docker compose -f compose.yaml -f compose.observability.yaml up --build
 # Dashboard: http://localhost:18888. Laptop use only: it allows anonymous access and keeps
 # telemetry in memory.

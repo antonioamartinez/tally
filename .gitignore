@@ -17,3 +17,6 @@ coverage/
 *.tfvars
 *.tfplan
 crash.log
+
+# Local secrets for compose overlays such as compose.grafana.yaml
+.env
