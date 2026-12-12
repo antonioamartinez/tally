@@ -86,6 +86,24 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
         await (await Refresh(client, tokens.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
     }
 
+    [Fact]
+    public async Task Refresh_has_its_own_rate_limit_and_still_works_after_sign_in_is_limited()
+    {
+        await using var limited = new TallyAppFactory { LoginPermitsPerMinute = 1, RefreshPermitsPerMinute = 2 };
+        var user = await limited.CreateUserAsync();
+        var client = limited.CreateClient();
+        var tokens = await SignIn(client, user);
+
+        // The single sign-in used up the login budget.
+        var again = await client.PostAsJsonAsync("/api/auth/token", new { user.Email, Password = TallyAppFactory.Password }, Ct);
+        Assert.Equal(HttpStatusCode.TooManyRequests, again.StatusCode);
+
+        // Refresh has a budget of its own.
+        var refreshed = await (await Refresh(client, tokens.RefreshToken)).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+        await (await Refresh(client, refreshed.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Refresh(client, refreshed.RefreshToken)).StatusCode);
+    }
+
     private async Task<TokenResponse> SignIn(HttpClient client, TestUser user)
     {
         var response = await client.PostAsJsonAsync("/api/auth/token", new { user.Email, Password = TallyAppFactory.Password }, Ct);

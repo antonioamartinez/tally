@@ -54,12 +54,16 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 });
 
 var loginPermitsPerMinute = builder.Configuration.GetValue("RateLimiting:LoginPermitsPerMinute", 10);
+var refreshPermitsPerMinute = builder.Configuration.GetValue("RateLimiting:RefreshPermitsPerMinute", 120);
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     o.AddPolicy(AuthEndpoints.AuthRateLimit, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = loginPermitsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    o.AddPolicy(AuthEndpoints.RefreshRateLimit, http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = refreshPermitsPerMinute, Window = TimeSpan.FromMinutes(1) }));
 });
 
 builder.Services.AddRazorPages(o =>

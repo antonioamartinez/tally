@@ -10,6 +10,9 @@ public static class AuthEndpoints
     /// <summary>Per-client limit shared by sign-in and registration.</summary>
     public const string AuthRateLimit = "auth";
 
+    /// <summary>Per-client limit for refreshing tokens, kept apart from sign-in so refreshes can't use up the login budget.</summary>
+    public const string RefreshRateLimit = "auth-refresh";
+
     public static RouteGroupBuilder MapAuthEndpoints(this RouteGroupBuilder api)
     {
         var auth = api.MapGroup("/auth").WithTags("Auth");
@@ -26,7 +29,7 @@ public static class AuthEndpoints
 
         auth.MapPost("/refresh", Refresh)
             .AllowAnonymous()
-            .RequireRateLimiting(AuthRateLimit)
+            .RequireRateLimiting(RefreshRateLimit)
             .WithSummary("Exchange a refresh token for a new bearer token and refresh token. Each refresh token works once; using one twice revokes every token from that sign-in.");
 
         auth.MapGet("/me", Me)
