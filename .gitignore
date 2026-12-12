@@ -9,6 +9,7 @@ obj/
 *.db-wal
 TestResults/
 coverage/
+App_Data/
 
 # Terraform
 .terraform/

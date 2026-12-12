@@ -12,7 +12,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 ## How it is tested
 
-`dotnet test` runs 28 unit tests on the domain rules and 33 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
+`dotnet test` runs 35 unit tests on the domain rules and 47 integration tests. 39 of those start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database, which by default is in-memory SQLite. The other 8 exercise the receipt storage adapters on their own. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
@@ -78,6 +78,8 @@ curl -s -X POST localhost:5080/api/claims \
 | GET | `/api/auth/me` | signed in |
 | GET, POST | `/api/claims` | signed in, own claims |
 | GET | `/api/claims/{id}` | owner or approver |
+| POST | `/api/claims/{id}/receipt` | owner, while the claim is pending |
+| GET | `/api/claims/{id}/receipt` | owner or approver |
 | POST | `/api/claims/{id}/withdraw` | owner |
 | POST | `/api/claims/{id}/approve`, `/reject` | approver, not on their own claim |
 | GET | `/api/reviews` | approver |
@@ -143,9 +145,11 @@ The longer version of the choices above, and the reasons behind them.
 
 **Provider-neutral data access with a migration history per provider.** Services depend on an abstract `TallyDbContext`. `SqliteTallyDbContext` and `PostgresTallyDbContext` are empty subclasses that exist so each provider keeps its own migrations, which is one of the two approaches the EF Core docs describe for targeting more than one database with one model. Configuration picks the provider. Migrations can be applied at startup for local runs and demos; in production they would run as a deploy step (an EF migration bundle), so the running app needs no rights to change the schema and a failed migration fails the deploy rather than the app's startup. EF Core takes a lock while migrating, so instances starting together don't corrupt the schema either way.
 
+**Receipts go through a storage interface.** `POST /api/claims/{id}/receipt` takes one file as the multipart form field `file`. A claim has at most one receipt, attached by its submitter while the claim is pending. The rules are on `Receipt` in the domain project: at most 5 MB, PDF, PNG or JPEG only, and the file's first bytes must match the type the client declared, so a script uploaded as `image/png` is refused. The file goes to an `IReceiptStore` under a key the app makes (`claims/{claim id}/{receipt id}`), and a row in `Receipts` records its name, type, size, uploader and key; a unique index on the claim settles two uploads racing for the same claim, and the loser's file is deleted. Downloads are sent as attachments with `X-Content-Type-Options: nosniff`. `Receipts:Store` picks the store. `LocalDisk`, the default, writes files under `Receipts:LocalPath` (`App_Data/receipts` under the content root, `/data/receipts` in the Docker image). `AzureBlob` writes blobs to the container named in `Receipts:AzureBlobContainer` using the connection string in `Receipts:AzureBlobConnectionString`; the container must already exist. The Azure adapter is tested only against an in-memory stand-in for the container, and the Terraform doesn't create a storage account yet, so the deployed app would keep receipts on the container's own disk and lose them on redeploy. The upload endpoint skips antiforgery checks because the API accepts only bearer tokens, which a browser never attaches by itself. Claim responses don't say whether a receipt is attached yet; a client finds out by asking for it.
+
 **State that has to outlive a container lives in the database.** ASP.NET Core signs cookies and antiforgery tokens with data protection keys, which by default sit in the container's file system and vanish on redeploy, signing everyone out. Here they are stored in the database, so a container restart doesn't sign anyone out and more than one instance can share the keys.
 
-**Testing against real databases, not mocks.** EF Core's in-memory provider doesn't behave like a relational database (no constraints, no concurrency tokens, different query translation), so the integration tests use real SQLite and, in CI, real Postgres. The only test double is `FakeTimeProvider`, used by the unit tests for the 90-day submission window. Time comes from `TimeProvider` everywhere, never `DateTime.Now`.
+**Testing against real databases, not mocks.** EF Core's in-memory provider doesn't behave like a relational database (no constraints, no concurrency tokens, different query translation), so the integration tests use real SQLite and, in CI, real Postgres. The test doubles are `FakeTimeProvider`, used by the unit tests for the 90-day submission window, and an in-memory stand-in for an Azure blob container, used to test the Azure receipt store without Azure. Time comes from `TimeProvider` everywhere, never `DateTime.Now`.
 
 **Razor Pages for the built-in UI, and a separate React client on the API.** The server-rendered UI is four pages of forms and tables. It needs no JavaScript build and calls the same `ClaimService` as the API, so the two can't drift. The React client in `web/` exists to prove the API stands on its own: it uses nothing but the public endpoints, keeps its bearer token in memory rather than browser storage (a reload signs you out, which is the price), and maps the API's error codes to messages, such as telling an approver that someone else acted on a claim first.
 
@@ -154,7 +158,7 @@ The longer version of the choices above, and the reasons behind them.
 ## Next steps
 
 - Encrypt the data protection keys at rest with a certificate or a cloud key vault. They are stored unencrypted today and the app logs a warning saying so.
-- Receipt uploads to blob storage, with a size limit and content-type checks.
+- Create a storage account and container for receipts in the Azure setup and point `Receipts:Store` at it. The adapter connects with a connection string; connecting with the app's managed identity would need the `Azure.Identity` package.
 - An audit trail of who changed what, written in the same transaction as the change.
 - Refresh tokens, or better, hand authentication to an identity provider.
 - Multi-currency reporting with exchange rates. Totals are grouped by currency for now and never converted.
@@ -166,12 +170,13 @@ On the first start against an empty database EF Core logs one error while checki
 
 ```
 src/
-  Tally.Domain/            entities, value objects, Result and Error; no dependencies
+  Tally.Domain/            entities (claims, users, receipts), value objects, Result and Error; no dependencies
   Tally.Web/
     Api/                   minimal API endpoints and problem-details mapping
     Application/           ClaimService, AuthService, request and response types
     Infrastructure/Auth/   cookie and JWT setup, token issuing, policies
     Infrastructure/Data/   DbContext, provider subclasses, migrations, startup migration and seeding
+    Infrastructure/Storage/  receipt storage interface, local disk and Azure Blob adapters
     Infrastructure/Telemetry/  OpenTelemetry setup, the Tally trace source and business metrics
     Pages/                 Razor Pages UI
 tests/

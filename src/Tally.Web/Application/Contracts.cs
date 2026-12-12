@@ -98,3 +98,6 @@ public sealed record PageQuery(int Page = 1, int PageSize = 20)
     public int SafePage => Math.Max(1, Page);
     public int SafePageSize => Math.Clamp(PageSize, 1, MaxPageSize);
 }
+
+public sealed record ReceiptResponse(
+    Guid Id, Guid ClaimId, string FileName, string ContentType, long SizeBytes, DateTime UploadedAtUtc);

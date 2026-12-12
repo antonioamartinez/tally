@@ -29,6 +29,7 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
 
     private readonly string _connectionString;
     private readonly SqliteConnection? _keepAlive;
+    private readonly string _receiptsPath = Path.Combine(Path.GetTempPath(), $"tally-receipts-{Guid.NewGuid():N}");
 
     public TallyAppFactory()
     {
@@ -67,6 +68,8 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:MigrateOnStartup", "true");
         builder.UseSetting("Database:SeedDemoData", "false");
         builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-0123456789abcdef");
+        builder.UseSetting("Receipts:Store", "LocalDisk");
+        builder.UseSetting("Receipts:LocalPath", _receiptsPath);
         builder.UseSetting("RateLimiting:LoginPermitsPerMinute", LoginPermitsPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
         for (var i = 0; i < KnownProxies.Length; i++)
         {
@@ -134,6 +137,11 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
         if (_keepAlive is not null)
         {
             await _keepAlive.DisposeAsync();
+        }
+
+        if (Directory.Exists(_receiptsPath))
+        {
+            Directory.Delete(_receiptsPath, recursive: true);
         }
     }
 }

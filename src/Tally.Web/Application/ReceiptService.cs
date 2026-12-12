@@ -1,0 +1,93 @@
+using Microsoft.EntityFrameworkCore;
+using Tally.Domain;
+using Tally.Web.Infrastructure.Auth;
+using Tally.Web.Infrastructure.Data;
+using Tally.Web.Infrastructure.Storage;
+
+namespace Tally.Web.Application;
+
+/// <summary>Attaches a receipt file to a claim and reads it back.</summary>
+public sealed partial class ReceiptService(
+    TallyDbContext db, IReceiptStore store, TimeProvider clock, ILogger<ReceiptService> logger)
+{
+    private static readonly Error ClaimNotFound = Error.NotFound("claim.not_found", "Claim not found.");
+    private static readonly Error ReceiptNotFound = Error.NotFound("receipt.not_found", "This claim has no receipt.");
+    private static readonly Error AlreadyAttached = Error.Conflict("receipt.already_attached", "This claim already has a receipt.");
+
+    /// <summary>
+    /// Checks and stores a receipt. <paramref name="content"/> must be seekable: its first bytes
+    /// are read to check the file type, then it is stored from the start.
+    /// </summary>
+    public async Task<Result<ReceiptResponse>> AttachAsync(
+        CurrentUser user, Guid claimId, string? fileName, string? contentType, long sizeBytes, Stream content, CancellationToken ct)
+    {
+        var claim = await db.Claims.AsNoTracking().SingleOrDefaultAsync(c => c.Id == claimId, ct);
+        if (claim is null || (claim.SubmitterId != user.Id && !user.IsApprover))
+        {
+            return ClaimNotFound;
+        }
+
+        if (await db.Receipts.AnyAsync(r => r.ClaimId == claimId, ct))
+        {
+            return AlreadyAttached;
+        }
+
+        // Check the size before reading anything, then only the first bytes to check the type.
+        var header = new byte[Receipt.SignatureLength];
+        var headerLength = sizeBytes is > 0 and <= Receipt.MaxSizeBytes
+            ? await content.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, ct)
+            : 0;
+        var receipt = Receipt.Create(claim, user.Id, fileName, contentType, sizeBytes, header.AsSpan(0, headerLength), clock);
+        if (!receipt.IsSuccess)
+        {
+            return receipt.Error!;
+        }
+
+        content.Seek(0, SeekOrigin.Begin);
+        await store.SaveAsync(receipt.Value.StorageKey, content, receipt.Value.ContentType, ct);
+
+        db.Receipts.Add(receipt.Value);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Lost a race with another upload for the same claim; the unique index decided.
+            await store.DeleteAsync(receipt.Value.StorageKey, CancellationToken.None);
+            return AlreadyAttached;
+        }
+
+        LogAttached(logger, receipt.Value.Id, claimId, user.Id);
+        return ToResponse(receipt.Value);
+    }
+
+    public async Task<Result<ReceiptFile>> OpenAsync(CurrentUser user, Guid claimId, CancellationToken ct)
+    {
+        var claim = await db.Claims.AsNoTracking().SingleOrDefaultAsync(c => c.Id == claimId, ct);
+        if (claim is null || (claim.SubmitterId != user.Id && !user.IsApprover))
+        {
+            return ClaimNotFound;
+        }
+
+        var receipt = await db.Receipts.AsNoTracking().SingleOrDefaultAsync(r => r.ClaimId == claimId, ct);
+        if (receipt is null)
+        {
+            return ReceiptNotFound;
+        }
+
+        var content = await store.OpenReadAsync(receipt.StorageKey, ct);
+        return content is null
+            ? ReceiptNotFound
+            : new ReceiptFile(content, receipt.ContentType, receipt.FileName);
+    }
+
+    private static ReceiptResponse ToResponse(Receipt r) =>
+        new(r.Id, r.ClaimId, r.FileName, r.ContentType, r.SizeBytes, r.UploadedAtUtc);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Receipt {ReceiptId} attached to claim {ClaimId} by {UserId}")]
+    private static partial void LogAttached(ILogger logger, Guid receiptId, Guid claimId, Guid userId);
+}
+
+/// <summary>An open receipt file; the caller disposes the stream.</summary>
+public sealed record ReceiptFile(Stream Content, string ContentType, string FileName);
