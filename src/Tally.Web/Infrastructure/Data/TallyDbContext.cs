@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Tally.Domain;
+using Tally.Web.Infrastructure.Data.Audit;
 
 namespace Tally.Web.Infrastructure.Data;
 
@@ -23,6 +24,9 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
     /// survive container restarts and work across more than one instance.
     /// </summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    /// <summary>Who created, changed or deleted each user and claim, and when.</summary>
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -85,6 +89,19 @@ public abstract class TallyDbContext(DbContextOptions options) : DbContext(optio
                 new { Currency = "CAD", BaseCurrency = "USD", RateToBase = 0.72m, UpdatedAtUtc = seededAt },
                 new { Currency = "AUD", BaseCurrency = "USD", RateToBase = 0.66m, UpdatedAtUtc = seededAt },
                 new { Currency = "JPY", BaseCurrency = "USD", RateToBase = 0.0067m, UpdatedAtUtc = seededAt });
+        });
+
+        modelBuilder.Entity<AuditEntry>(audit =>
+        {
+            audit.ToTable("AuditEntries");
+            audit.HasKey(a => a.Id);
+            audit.Property(a => a.Id).ValueGeneratedOnAdd();
+            audit.Property(a => a.EntityType).HasMaxLength(50).IsRequired();
+            audit.Property(a => a.Action).HasConversion<string>().HasMaxLength(10);
+            audit.Property(a => a.Changes).IsRequired();
+
+            // Supports "the history of one claim or user, newest first".
+            audit.HasIndex(a => new { a.EntityType, a.EntityId, a.Id });
         });
     }
 
