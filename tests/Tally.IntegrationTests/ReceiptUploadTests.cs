@@ -161,11 +161,82 @@ public sealed class ReceiptUploadTests(TallyAppFactory app) : IClassFixture<Tall
         Assert.False(await app.WithDbAsync(db => db.Receipts.AnyAsync(r => r.ClaimId == claim.Id, Ct)));
     }
 
-    private static Task<Result<ReceiptResponse>> Attach(TallyDbContext db, IReceiptStore store, TestUser owner, Guid claimId, CancellationToken ct)
+    [Fact]
+    public async Task An_upload_that_loses_the_race_for_a_claim_gets_already_attached_and_its_file_is_removed()
+    {
+        var owner = await app.CreateUserAsync();
+        var employee = await app.ClientForAsync(owner);
+        var claim = await Submit(employee);
+
+        // Another upload for the same claim lands after this one has checked for a receipt and
+        // stored its file, so only the unique index can turn this one away.
+        var store = new MemoryStore
+        {
+            AfterSave = async () => await (await Upload(employee, claim.Id, Pdf, "application/pdf"))
+                .ShouldHaveStatusAsync(HttpStatusCode.Created),
+        };
+        await using var scope = app.Services.CreateAsyncScope();
+        var result = await Attach(scope.ServiceProvider.GetRequiredService<TallyDbContext>(), store, owner, claim.Id, Ct);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("receipt.already_attached", result.Error!.Code);
+        Assert.Empty(store.Files);
+        Assert.Equal(1, await app.WithDbAsync(db => db.Receipts.CountAsync(r => r.ClaimId == claim.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task A_copy_that_breaks_off_leaves_no_partial_file_on_disk()
+    {
+        var owner = await app.CreateUserAsync();
+        var claim = await Submit(await app.ClientForAsync(owner));
+        var root = Path.Combine(Path.GetTempPath(), $"tally-partial-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new LocalDiskReceiptStore(root);
+            await using var scope = app.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<TallyDbContext>();
+
+            await Assert.ThrowsAsync<IOException>(() => Attach(db, store, owner, claim.Id, Ct, new BreaksDuringCopy(Pdf)));
+
+            Assert.Empty(Directory.Exists(root) ? Directory.GetFiles(root, "*", SearchOption.AllDirectories) : []);
+            Assert.False(await app.WithDbAsync(db => db.Receipts.AnyAsync(r => r.ClaimId == claim.Id, Ct)));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_cleanup_that_fails_does_not_hide_why_the_attach_failed()
+    {
+        var owner = await app.CreateUserAsync();
+        var employee = await app.ClientForAsync(owner);
+        var approver = await app.ClientForAsync(await app.CreateUserAsync(UserRole.Approver));
+        var claim = await Submit(employee);
+
+        var store = new MemoryStore
+        {
+            AfterSave = async () => await (await approver.PostAsJsonAsync($"/api/claims/{claim.Id}/approve", new { }, Ct))
+                .ShouldHaveStatusAsync(HttpStatusCode.OK),
+            FailDelete = true,
+        };
+        await using var scope = app.Services.CreateAsyncScope();
+        var result = await Attach(scope.ServiceProvider.GetRequiredService<TallyDbContext>(), store, owner, claim.Id, Ct);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("claim.concurrent_update", result.Error!.Code);
+    }
+
+    private static Task<Result<ReceiptResponse>> Attach(
+        TallyDbContext db, IReceiptStore store, TestUser owner, Guid claimId, CancellationToken ct, Stream? content = null)
     {
         var service = new ReceiptService(db, store, TimeProvider.System, NullLogger<ReceiptService>.Instance);
         return service.AttachAsync(
-            new CurrentUser(owner.Id, owner.Role), claimId, "taxi.pdf", "application/pdf", Pdf.Length, new MemoryStream(Pdf), ct);
+            new CurrentUser(owner.Id, owner.Role), claimId, "taxi.pdf", "application/pdf", Pdf.Length, content ?? new MemoryStream(Pdf), ct);
     }
 
     private async Task<HttpResponseMessage> Upload(HttpClient client, Guid claimId, byte[] bytes, string contentType, string fileName = "receipt.pdf")
@@ -211,10 +282,43 @@ public sealed class ReceiptUploadTests(TallyAppFactory app) : IClassFixture<Tall
         public Task<Stream?> OpenReadAsync(string key, CancellationToken ct) =>
             Task.FromResult<Stream?>(Files.TryGetValue(key, out var bytes) ? new MemoryStream(bytes) : null);
 
+        public bool FailDelete { get; init; }
+
         public Task DeleteAsync(string key, CancellationToken ct)
         {
+            if (FailDelete)
+            {
+                throw new IOException("Simulated storage failure.");
+            }
+
             Files.Remove(key);
             return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// Reads normally until it is rewound for the copy, then hands over a few bytes and fails,
+    /// the way a full disk or a dropped connection would part way through.
+    /// </summary>
+    private sealed class BreaksDuringCopy(byte[] bytes) : MemoryStream(bytes)
+    {
+        private bool _copying;
+        private int _copyReads;
+
+        public override long Seek(long offset, SeekOrigin loc)
+        {
+            _copying = true;
+            return base.Seek(offset, loc);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_copying && _copyReads++ > 0)
+            {
+                throw new IOException("Simulated failure part way through the copy.");
+            }
+
+            return base.ReadAsync(_copying ? buffer[..4] : buffer, cancellationToken);
         }
     }
 

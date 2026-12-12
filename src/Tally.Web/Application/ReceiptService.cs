@@ -48,8 +48,6 @@ public sealed partial class ReceiptService(
         }
 
         content.Seek(0, SeekOrigin.Begin);
-        await store.SaveAsync(receipt.Value.StorageKey, content, receipt.Value.ContentType, ct);
-
         db.Receipts.Add(receipt.Value);
 
         // Writes the claim's unchanged version with the claim's version as the condition, so the
@@ -57,13 +55,15 @@ public sealed partial class ReceiptService(
         db.Entry(claim).Property(c => c.Version).IsModified = true;
         try
         {
+            // Inside the try, so a copy that breaks off (cancelled, disk full) leaves no partial file.
+            await store.SaveAsync(receipt.Value.StorageKey, content, receipt.Value.ContentType, ct);
             await db.SaveChangesAsync(ct);
         }
         catch (Exception ex)
         {
             // Nothing refers to the stored file unless the save succeeded. CancellationToken.None,
             // because a cancelled request must still clean up.
-            await store.DeleteAsync(receipt.Value.StorageKey, CancellationToken.None);
+            await DeleteStoredFileAsync(receipt.Value.StorageKey);
             if (ex is DbUpdateConcurrencyException)
             {
                 return ClaimChanged;
@@ -102,11 +102,27 @@ public sealed partial class ReceiptService(
             : new ReceiptFile(content, receipt.ContentType, receipt.FileName);
     }
 
+    // A failed delete is logged rather than thrown, so it can't hide why the attach failed.
+    private async Task DeleteStoredFileAsync(string key)
+    {
+        try
+        {
+            await store.DeleteAsync(key, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            LogCleanupFailed(logger, ex, key);
+        }
+    }
+
     private static ReceiptResponse ToResponse(Receipt r) =>
         new(r.Id, r.ClaimId, r.FileName, r.ContentType, r.SizeBytes, r.UploadedAtUtc);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Receipt {ReceiptId} attached to claim {ClaimId} by {UserId}")]
     private static partial void LogAttached(ILogger logger, Guid receiptId, Guid claimId, Guid userId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not remove stored receipt file {StorageKey} after a failed attach")]
+    private static partial void LogCleanupFailed(ILogger logger, Exception exception, string storageKey);
 }
 
 /// <summary>An open receipt file; the caller disposes the stream.</summary>
