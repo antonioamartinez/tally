@@ -52,6 +52,14 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     }
 });
 
+// TLS normally ends at the load balancer or reverse proxy, which redirects plain HTTP itself, so
+// the app doesn't by default. Turn this on when nothing in front of the app does that.
+var httpsRedirect = builder.Configuration.GetValue("HttpsRedirection:Enabled", false);
+if (httpsRedirect)
+{
+    builder.Services.AddHttpsRedirection(o => o.HttpsPort = builder.Configuration.GetValue<int?>("HttpsRedirection:HttpsPort"));
+}
+
 var loginPermitsPerMinute = builder.Configuration.GetValue("RateLimiting:LoginPermitsPerMinute", 10);
 builder.Services.AddRateLimiter(o =>
 {
@@ -78,6 +86,12 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
+}
+
+if (httpsRedirect)
+{
+    // Health probes usually come over plain HTTP from inside the network; answer them directly.
+    app.UseWhen(http => !http.Request.Path.StartsWithSegments("/health"), branch => branch.UseHttpsRedirection());
 }
 
 app.UseStaticFiles();
