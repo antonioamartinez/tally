@@ -8,6 +8,7 @@ using Tally.Web.Api;
 using Tally.Web.Application;
 using Tally.Web.Infrastructure.Auth;
 using Tally.Web.Infrastructure.Data;
+using Tally.Web.Infrastructure.Storage;
 using Tally.Web.Infrastructure.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -25,6 +26,8 @@ builder.Services.AddTallyTelemetry(builder.Configuration);
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<ClaimService>();
+builder.Services.AddScoped<ReceiptService>();
+builder.Services.AddTallyReceiptStorage(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<AuditService>();
 
 builder.Services.AddValidation();
@@ -120,6 +123,7 @@ app.UseAuthorization();
 var api = app.MapGroup("/api").RequireAuthorization(Policies.ApiUser);
 api.MapAuthEndpoints();
 api.MapClaimEndpoints();
+api.MapReceiptEndpoints();
 api.MapAuditEndpoints();
 
 app.MapOpenApi();

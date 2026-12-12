@@ -15,14 +15,15 @@ RUN dotnet publish src/Tally.Web/Tally.Web.csproj -c Release -o /app --no-restor
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-# Writable folder for the SQLite file when running without Postgres.
+# Writable folder for the SQLite file when running without Postgres, and for receipts kept on local disk.
 RUN mkdir /data && chown "$APP_UID" /data
 VOLUME /data
 
 COPY --from=build /app .
 
 ENV ASPNETCORE_HTTP_PORTS=8080 \
-    ConnectionStrings__Tally="Data Source=/data/tally.db"
+    ConnectionStrings__Tally="Data Source=/data/tally.db" \
+    Receipts__LocalPath=/data/receipts
 EXPOSE 8080
 
 # The .NET images ship a non-root "app" user; run as it.
