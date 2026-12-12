@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,9 +30,25 @@ public static class DataServiceCollectionExtensions
         // Registered before data protection so migrations run before the key ring is first read.
         services.AddHostedService<DatabaseInitializer>();
 
-        services.AddDataProtection()
+        var dataProtection = services.AddDataProtection()
             .SetApplicationName("Tally")
             .PersistKeysToDbContext<TallyDbContext>();
+
+        // With a certificate the keys are encrypted before they reach the database, and the same
+        // certificate decrypts them, so it doesn't have to be in the machine's certificate store.
+        // Without one the framework stores them unencrypted and logs a warning saying so.
+        var keyEncryption = configuration.GetSection(KeyEncryptionOptions.Section).Get<KeyEncryptionOptions>();
+        if (!string.IsNullOrWhiteSpace(keyEncryption?.Path))
+        {
+            var certificate = X509CertificateLoader.LoadPkcs12FromFile(keyEncryption.Path, keyEncryption.Password);
+            if (!certificate.HasPrivateKey)
+            {
+                throw new InvalidOperationException(
+                    $"The data protection certificate in '{keyEncryption.Path}' has no private key, so it can't decrypt keys.");
+            }
+
+            dataProtection.ProtectKeysWithCertificate(certificate);
+        }
 
         services.AddHealthChecks().AddDbContextCheck<TallyDbContext>("database");
         return services;

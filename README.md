@@ -12,7 +12,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 ## How it is tested
 
-`dotnet test` runs 28 unit tests on the domain rules and 33 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
+`dotnet test` runs 28 unit tests on the domain rules and 36 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands.
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path.
 
@@ -143,7 +143,7 @@ The longer version of the choices above, and the reasons behind them.
 
 **Provider-neutral data access with a migration history per provider.** Services depend on an abstract `TallyDbContext`. `SqliteTallyDbContext` and `PostgresTallyDbContext` are empty subclasses that exist so each provider keeps its own migrations, which is one of the two approaches the EF Core docs describe for targeting more than one database with one model. Configuration picks the provider. Migrations can be applied at startup for local runs and demos; in production they would run as a deploy step (an EF migration bundle), so the running app needs no rights to change the schema and a failed migration fails the deploy rather than the app's startup. EF Core takes a lock while migrating, so instances starting together don't corrupt the schema either way.
 
-**State that has to outlive a container lives in the database.** ASP.NET Core signs cookies and antiforgery tokens with data protection keys, which by default sit in the container's file system and vanish on redeploy, signing everyone out. Here they are stored in the database, so a container restart doesn't sign anyone out and more than one instance can share the keys.
+**State that has to outlive a container lives in the database.** ASP.NET Core signs cookies and antiforgery tokens with data protection keys, which by default sit in the container's file system and vanish on redeploy, signing everyone out. Here they are stored in the database, so a container restart doesn't sign anyone out and more than one instance can share the keys. Set `DataProtection:Certificate:Path` to a PKCS#12 (.pfx) file, and `DataProtection:Certificate:Password` to its password, and each key is encrypted with that certificate before it is written, then decrypted with the same certificate when an instance loads the key ring, so the certificate doesn't need to be in the machine's certificate store. The app refuses to start if the file can't be read or holds no private key. Without a path, as in local development and the compose file, keys are stored unencrypted as before and ASP.NET Core logs a warning saying so. An instance started without the certificate can't use keys written with it. Rotating to a new certificate isn't handled yet: keys written under the old one need it to decrypt them, so the old certificate has to stay available until those keys expire.
 
 **Testing against real databases, not mocks.** EF Core's in-memory provider doesn't behave like a relational database (no constraints, no concurrency tokens, different query translation), so the integration tests use real SQLite and, in CI, real Postgres. The only test double is `FakeTimeProvider`, used by the unit tests for the 90-day submission window. Time comes from `TimeProvider` everywhere, never `DateTime.Now`.
 
@@ -153,7 +153,7 @@ The longer version of the choices above, and the reasons behind them.
 
 ## Next steps
 
-- Encrypt the data protection keys at rest with a certificate or a cloud key vault. They are stored unencrypted today and the app logs a warning saying so.
+- Hold the data protection certificate in a cloud key vault instead of a .pfx file the app reads from disk. The Azure setup supplies no certificate yet, so keys there are still stored unencrypted.
 - Receipt uploads to blob storage, with a size limit and content-type checks.
 - An audit trail of who changed what, written in the same transaction as the change.
 - Refresh tokens, or better, hand authentication to an identity provider.
