@@ -13,8 +13,8 @@ using Tally.Web.Infrastructure.Data;
 namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
 {
     [DbContext(typeof(PostgresTallyDbContext))]
-    [Migration("20261212205305_AddReceipts")]
-    partial class AddReceipts
+    [Migration("20261212204435_AddAuditEntries")]
+    partial class AddAuditEntries
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -116,49 +116,6 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
                     b.ToTable("ExpenseClaims", (string)null);
                 });
 
-            modelBuilder.Entity("Tally.Domain.Receipt", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ClaimId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("ContentType")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
-
-                    b.Property<string>("FileName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<long>("SizeBytes")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("StorageKey")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<DateTime>("UploadedAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid>("UploadedById")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ClaimId")
-                        .IsUnique();
-
-                    b.HasIndex("UploadedById");
-
-                    b.ToTable("Receipts", (string)null);
-                });
-
             modelBuilder.Entity("Tally.Domain.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -193,6 +150,44 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("Tally.Web.Infrastructure.Data.Audit.AuditEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Changes")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("EntityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EntityType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EntityType", "EntityId", "Id");
+
+                    b.ToTable("AuditEntries", (string)null);
+                });
+
             modelBuilder.Entity("Tally.Domain.ExpenseClaim", b =>
                 {
                     b.HasOne("Tally.Domain.User", null)
@@ -203,21 +198,6 @@ namespace Tally.Web.Infrastructure.Data.Migrations.Postgres
                     b.HasOne("Tally.Domain.User", null)
                         .WithMany()
                         .HasForeignKey("SubmitterId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Tally.Domain.Receipt", b =>
-                {
-                    b.HasOne("Tally.Domain.ExpenseClaim", null)
-                        .WithMany()
-                        .HasForeignKey("ClaimId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Tally.Domain.User", null)
-                        .WithMany()
-                        .HasForeignKey("UploadedById")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

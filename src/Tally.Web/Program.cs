@@ -27,6 +27,7 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ClaimService>();
 builder.Services.AddScoped<ReceiptService>();
 builder.Services.AddTallyReceiptStorage(builder.Configuration, builder.Environment);
+builder.Services.AddScoped<AuditService>();
 
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -54,6 +55,14 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
         o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
     }
 });
+
+// TLS normally ends at the load balancer or reverse proxy, which redirects plain HTTP itself, so
+// the app doesn't by default. Turn this on when nothing in front of the app does that.
+var httpsRedirect = builder.Configuration.GetValue("HttpsRedirection:Enabled", false);
+if (httpsRedirect)
+{
+    builder.Services.AddHttpsRedirection(o => o.HttpsPort = builder.Configuration.GetValue<int?>("HttpsRedirection:HttpsPort"));
+}
 
 var loginPermitsPerMinute = builder.Configuration.GetValue("RateLimiting:LoginPermitsPerMinute", 10);
 builder.Services.AddRateLimiter(o =>
@@ -83,6 +92,23 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+if (httpsRedirect)
+{
+    // An API client that sent a password or bearer token over plain HTTP has already leaked it,
+    // and a redirect would only have it send the secret again. Refuse instead, so it gets fixed.
+    app.MapWhen(
+        http => http.Request.Path.StartsWithSegments("/api") && !http.Request.IsHttps,
+        branch => branch.Run(http => TypedResults.Problem(
+            title: "The API only accepts HTTPS. Send this request to the https:// address.",
+            statusCode: StatusCodes.Status400BadRequest,
+            extensions: new Dictionary<string, object?> { ["code"] = "api.https_required" }).ExecuteAsync(http)));
+
+    // Health probes usually come over plain HTTP from inside the network; answer them directly.
+    app.UseWhen(
+        http => !http.Request.Path.StartsWithSegments("/health") && !http.Request.Path.StartsWithSegments("/api"),
+        branch => branch.UseHttpsRedirection());
+}
+
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
@@ -93,6 +119,7 @@ var api = app.MapGroup("/api").RequireAuthorization(Policies.ApiUser);
 api.MapAuthEndpoints();
 api.MapClaimEndpoints();
 api.MapReceiptEndpoints();
+api.MapAuditEndpoints();
 
 app.MapOpenApi();
 if (app.Configuration.GetValue("ApiDocs:Enabled", app.Environment.IsDevelopment()))
