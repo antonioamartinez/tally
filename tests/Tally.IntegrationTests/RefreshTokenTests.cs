@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Tally.Web.Application;
+using Tally.Web.Infrastructure.Auth;
+using Tally.Web.Infrastructure.Data;
 
 namespace Tally.IntegrationTests;
 
@@ -104,6 +107,94 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
         Assert.Equal(HttpStatusCode.TooManyRequests, (await Refresh(client, refreshed.RefreshToken)).StatusCode);
     }
 
+    [Fact]
+    public async Task Signing_out_revokes_every_token_from_that_sign_in_but_no_other()
+    {
+        var user = await app.CreateUserAsync();
+        var client = app.CreateClient();
+        var first = await SignIn(client, user);
+        var otherDevice = await SignIn(client, user);
+        var current = await (await Refresh(client, first.RefreshToken)).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+
+        await (await SignOut(client, current.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+
+        await (await Refresh(client, current.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+        await (await Refresh(client, otherDevice.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Signing_out_with_an_unknown_token_answers_the_same_as_a_known_one()
+    {
+        var response = await SignOut(app.CreateClient(), "not-a-token-the-server-issued");
+
+        await response.ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task Cleanup_deletes_expired_and_revoked_tokens_and_keeps_used_ones_that_can_still_catch_reuse()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var database = new TallyAppFactory();
+        using var timed = database.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
+        var user = await database.CreateUserAsync();
+        var client = timed.CreateClient();
+
+        // This sign-in will have expired by the time cleanup runs.
+        await SignIn(client, user);
+        clock.Advance(TimeSpan.FromDays(4));
+
+        // This one has a used token and a live one.
+        var kept = await SignIn(client, user);
+        var live = await (await Refresh(client, kept.RefreshToken)).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+
+        // This one is signed out, so its token is revoked.
+        var signedOut = await SignIn(client, user);
+        await (await SignOut(client, signedOut.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+
+        clock.Advance(TimeSpan.FromDays(3) + TimeSpan.FromSeconds(1));
+        await using (var scope = timed.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<TokenService>().DeleteStaleAsync(Ct);
+        }
+
+        var left = await RowsFor(timed, user);
+        Assert.Equal(2, left.Count);
+        Assert.All(left, t => Assert.Null(t.RevokedAtUtc));
+        Assert.Single(left, t => t.UsedAtUtc is not null);
+
+        // The used token that was kept still gives a copy away.
+        await (await Refresh(client, kept.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.refresh_token_reused");
+        await (await Refresh(client, live.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+    }
+
+    [Fact]
+    public async Task Cleanup_runs_by_itself_every_interval()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var database = new TallyAppFactory();
+        using var timed = database.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
+        var user = await database.CreateUserAsync();
+        var client = timed.CreateClient();
+        var tokens = await SignIn(client, user);
+        await (await SignOut(client, tokens.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+
+        clock.Advance(RefreshTokenCleanup.Interval);
+
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await RowsFor(timed, user)).Count > 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The revoked token was not cleaned up after one interval.");
+            await Task.Delay(50, Ct);
+        }
+    }
+
+    private async Task<List<RefreshToken>> RowsFor(WebApplicationFactory<Program> factory, TestUser user)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TallyDbContext>();
+        return await db.RefreshTokens.AsNoTracking().Where(t => t.UserId == user.Id).ToListAsync(Ct);
+    }
+
     private async Task<TokenResponse> SignIn(HttpClient client, TestUser user)
     {
         var response = await client.PostAsJsonAsync("/api/auth/token", new { user.Email, Password = TallyAppFactory.Password }, Ct);
@@ -112,4 +203,7 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
 
     private Task<HttpResponseMessage> Refresh(HttpClient client, string refreshToken) =>
         client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken }, Ct);
+
+    private Task<HttpResponseMessage> SignOut(HttpClient client, string refreshToken) =>
+        client.PostAsJsonAsync("/api/auth/sign-out", new { refreshToken }, Ct);
 }

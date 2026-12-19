@@ -26,6 +26,7 @@ builder.Services.AddTallyAuth(builder.Configuration);
 builder.Services.AddTallyTelemetry(builder.Configuration);
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddHostedService<RefreshTokenCleanup>();
 builder.Services.AddScoped<ClaimService>();
 builder.Services.AddScoped<ExchangeRateService>();
 builder.Services.AddOptions<ReportingOptions>()
