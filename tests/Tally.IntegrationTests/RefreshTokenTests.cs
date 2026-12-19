@@ -1,8 +1,12 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Tally.Web.Application;
@@ -119,7 +123,50 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
         await (await SignOut(client, current.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.NoContent);
 
         await (await Refresh(client, current.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+
+        // The used token from the same sign-in is revoked too, so it reads as invalid, not reused.
+        await (await Refresh(client, first.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
         await (await Refresh(client, otherDevice.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Signing_out_with_an_older_token_from_the_same_sign_in_revokes_the_current_one()
+    {
+        var user = await app.CreateUserAsync();
+        var client = app.CreateClient();
+        var first = await SignIn(client, user);
+        var current = await (await Refresh(client, first.RefreshToken)).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+
+        await (await SignOut(client, first.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+
+        await (await Refresh(client, current.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+    }
+
+    [Theory]
+    [InlineData(RaceAction.Revoke)]
+    [InlineData(RaceAction.Delete)]
+    public async Task A_token_revoked_or_deleted_while_being_refreshed_is_invalid_not_reused(RaceAction action)
+    {
+        var race = new ChangeTokenBeforeUse(action);
+        using var racing = app.WithWebHostBuilder(b => b.ConfigureServices(s =>
+        {
+            s.ConfigureDbContext<SqliteTallyDbContext>(o => o.AddInterceptors(race));
+            s.ConfigureDbContext<PostgresTallyDbContext>(o => o.AddInterceptors(race));
+        }));
+        var user = await app.CreateUserAsync();
+        var client = racing.CreateClient();
+        var first = await SignIn(client, user);
+        var current = await (await Refresh(client, first.RefreshToken)).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+
+        // A sign-out (revoke) or cleanup (delete) lands between the refresh reading the token and
+        // using it up.
+        race.Arm(current.RefreshToken);
+        await (await Refresh(client, current.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+
+        // Not treated as reuse, so the rest of the sign-in wasn't revoked by the refresh.
+        Assert.True(race.Fired);
+        var used = Assert.Single(await RowsFor(racing, user), t => t.UsedAtUtc is not null);
+        Assert.Null(used.RevokedAtUtc);
     }
 
     [Fact]
@@ -186,6 +233,49 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
             Assert.True(DateTime.UtcNow < deadline, "The revoked token was not cleaned up.");
             clock.Advance(RefreshTokenCleanup.Interval);
             await Task.Delay(50, Ct);
+        }
+    }
+
+    public enum RaceAction
+    {
+        Revoke,
+        Delete,
+    }
+
+    /// <summary>
+    /// Once armed, revokes or deletes the token's row on the same connection and transaction just
+    /// before the refresh's conditional update that would use it up.
+    /// </summary>
+    private sealed class ChangeTokenBeforeUse(RaceAction action) : DbCommandInterceptor
+    {
+        private string? _hash;
+
+        public bool Fired { get; private set; }
+
+        public void Arm(string refreshToken) =>
+            _hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(refreshToken)));
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var hash = _hash;
+            if (hash is not null && command.CommandText.Contains("\"UsedAtUtc\" =", StringComparison.Ordinal))
+            {
+                _hash = null;
+                await using var change = command.Connection!.CreateCommand();
+                change.Transaction = command.Transaction;
+                change.CommandText = action == RaceAction.Revoke
+                    ? "UPDATE \"RefreshTokens\" SET \"RevokedAtUtc\" = \"CreatedAtUtc\" WHERE \"TokenHash\" = @hash"
+                    : "DELETE FROM \"RefreshTokens\" WHERE \"TokenHash\" = @hash";
+                var parameter = change.CreateParameter();
+                parameter.ParameterName = "@hash";
+                parameter.Value = hash;
+                change.Parameters.Add(parameter);
+                Assert.Equal(1, await change.ExecuteNonQueryAsync(cancellationToken));
+                Fired = true;
+            }
+
+            return result;
         }
     }
 
