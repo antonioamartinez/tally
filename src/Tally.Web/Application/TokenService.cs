@@ -55,6 +55,13 @@ public sealed partial class TokenService(
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAtUtc, now), ct);
         if (usedNow == 0)
         {
+            // Revoked by a sign-out or deleted by cleanup since it was read: not a reuse.
+            var revokedOrGone = !await db.RefreshTokens.AnyAsync(t => t.Id == stored.Id && t.RevokedAtUtc == null, ct);
+            if (revokedOrGone)
+            {
+                return InvalidRefreshToken;
+            }
+
             await db.RefreshTokens
                 .Where(t => t.FamilyId == stored.FamilyId && t.RevokedAtUtc == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), ct);
@@ -73,6 +80,49 @@ public sealed partial class TokenService(
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return response;
+    }
+
+    /// <summary>
+    /// Signs out the sign-in a refresh token belongs to by revoking every token in its family.
+    /// An unknown token is not an error, so the caller can't use this to test whether a token
+    /// exists. Access tokens already issued stay valid until they expire.
+    /// </summary>
+    public async Task SignOutAsync(string refreshToken, CancellationToken ct)
+    {
+        var hash = Hash(refreshToken);
+        var familyId = await db.RefreshTokens
+            .Where(t => t.TokenHash == hash)
+            .Select(t => (Guid?)t.FamilyId)
+            .SingleOrDefaultAsync(ct);
+        if (familyId is null)
+        {
+            return;
+        }
+
+        // A refresh of this family may be in flight. Under read committed (Postgres's default) an
+        // update that waits for that refresh to commit can't see the token it inserted, so keep
+        // revoking with fresh statements until one finds nothing left. A refresh in flight always
+        // holds a row this update would revoke, so a statement that revokes nothing means none was.
+        var now = clock.GetUtcNow().UtcDateTime;
+        while (await db.RefreshTokens
+            .Where(t => t.FamilyId == familyId && t.RevokedAtUtc == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), ct) > 0)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Deletes refresh token rows that can no longer do anything: expired ones and revoked ones.
+    /// Either kind already answers <c>auth.invalid_refresh_token</c>, the same as a missing row.
+    /// Used rows that haven't expired are kept, because presenting one again is how a copied
+    /// token is caught.
+    /// </summary>
+    public async Task<int> DeleteStaleAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        return await db.RefreshTokens
+            .Where(t => t.ExpiresAtUtc <= now || t.RevokedAtUtc != null)
+            .ExecuteDeleteAsync(ct);
     }
 
     private TokenResponse AddPair(User user, Guid familyId, DateTime now)

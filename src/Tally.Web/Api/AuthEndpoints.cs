@@ -32,6 +32,11 @@ public static class AuthEndpoints
             .RequireRateLimiting(RefreshRateLimit)
             .WithSummary("Exchange a refresh token for a new bearer token and refresh token. Each refresh token works once; using one twice revokes every token from that sign-in.");
 
+        auth.MapPost("/sign-out", SignOut)
+            .AllowAnonymous()
+            .RequireRateLimiting(RefreshRateLimit)
+            .WithSummary("Sign out by revoking the refresh token and every other token from the same sign-in. Answers 204 whether or not the token was known. Access tokens already issued stay valid until they expire.");
+
         auth.MapGet("/me", Me)
             .WithSummary("The signed-in user");
 
@@ -65,6 +70,12 @@ public static class AuthEndpoints
     {
         var result = await tokens.RefreshAsync(request.RefreshToken, ct);
         return result.IsSuccess ? TypedResults.Ok(result.Value) : result.Error!.ToProblem();
+    }
+
+    private static async Task<NoContent> SignOut(RefreshRequest request, TokenService tokens, CancellationToken ct)
+    {
+        await tokens.SignOutAsync(request.RefreshToken, ct);
+        return TypedResults.NoContent();
     }
 
     private static async Task<Results<Ok<UserResponse>, NotFound>> Me(

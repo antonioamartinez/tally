@@ -46,6 +46,9 @@ public sealed class TallyAppFactory : WebApplicationFactory<Program>
         }
     }
 
+    /// <summary>True when the tests run against Postgres rather than SQLite.</summary>
+    public static bool UsesPostgres => PostgresServer is not null;
+
     public int LoginPermitsPerMinute { get; init; } = 10_000;
 
     public int RefreshPermitsPerMinute { get; init; } = 10_000;
