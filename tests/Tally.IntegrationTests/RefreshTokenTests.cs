@@ -178,6 +178,46 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
     }
 
     [Fact]
+    public async Task Signing_out_while_a_refresh_is_in_flight_also_revokes_the_token_that_refresh_issues()
+    {
+        // SQLite runs one writer at a time, so this race only exists on Postgres.
+        Assert.SkipUnless(TallyAppFactory.UsesPostgres, "Needs Postgres, where read committed lets the race happen.");
+
+        var pause = new PauseTokenInsert();
+        using var racing = app.WithWebHostBuilder(b => b.ConfigureServices(s =>
+            s.ConfigureDbContext<PostgresTallyDbContext>(o => o.AddInterceptors(pause))));
+        var user = await app.CreateUserAsync();
+        var client = racing.CreateClient();
+        var tokens = await SignIn(client, user);
+
+        // The refresh has used up its token, so it holds that row's lock, and stops just before
+        // inserting the next token.
+        pause.Arm();
+        var refresh = Refresh(client, tokens.RefreshToken);
+        await pause.Reached.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        // The sign-out's first revoke waits on that lock. Let the refresh go only once it does.
+        var signOut = SignOut(client, tokens.RefreshToken);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await app.WithDbAsync(CountLockWaitsAsync) == 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The sign-out never waited on the refresh's lock.");
+            await Task.Delay(20, Ct);
+        }
+
+        pause.Release();
+        var issued = await (await refresh).ReadAsync<TokenResponse>(HttpStatusCode.OK);
+        await (await signOut).ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+
+        await (await Refresh(client, issued.RefreshToken)).ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "auth.invalid_refresh_token");
+    }
+
+    private static Task<int> CountLockWaitsAsync(TallyDbContext db) =>
+        db.Database.SqlQueryRaw<int>(
+            "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+            .SingleAsync();
+
+    [Fact]
     public async Task Cleanup_deletes_expired_and_revoked_tokens_and_keeps_used_ones_that_can_still_catch_reuse()
     {
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -276,6 +316,44 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
             }
 
             return result;
+        }
+    }
+
+    /// <summary>Once armed, holds the next refresh token insert until released.</summary>
+    private sealed class PauseTokenInsert : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _armed;
+
+        public Task Reached => _reached.Task;
+
+        public void Arm() => Interlocked.Exchange(ref _armed, 1);
+
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            await PauseIfTokenInsertAsync(command);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            await PauseIfTokenInsertAsync(command);
+            return result;
+        }
+
+        private async Task PauseIfTokenInsertAsync(DbCommand command)
+        {
+            if (command.CommandText.Contains("INSERT INTO \"RefreshTokens\"", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                _reached.TrySetResult();
+                await _release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
         }
     }
 
