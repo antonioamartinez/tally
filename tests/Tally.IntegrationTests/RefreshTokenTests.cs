@@ -178,12 +178,13 @@ public sealed class RefreshTokenTests(TallyAppFactory app) : IClassFixture<Tally
         var tokens = await SignIn(client, user);
         await (await SignOut(client, tokens.RefreshToken)).ShouldHaveStatusAsync(HttpStatusCode.NoContent);
 
-        clock.Advance(RefreshTokenCleanup.Interval);
-
+        // The service starts its timer on a background task, so keep moving the clock in case the
+        // first advance came before the timer existed.
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while ((await RowsFor(timed, user)).Count > 0)
         {
-            Assert.True(DateTime.UtcNow < deadline, "The revoked token was not cleaned up after one interval.");
+            Assert.True(DateTime.UtcNow < deadline, "The revoked token was not cleaned up.");
+            clock.Advance(RefreshTokenCleanup.Interval);
             await Task.Delay(50, Ct);
         }
     }

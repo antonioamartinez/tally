@@ -55,6 +55,13 @@ public sealed partial class TokenService(
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAtUtc, now), ct);
         if (usedNow == 0)
         {
+            // Revoked by a sign-out or deleted by cleanup since it was read: not a reuse.
+            var revokedOrGone = !await db.RefreshTokens.AnyAsync(t => t.Id == stored.Id && t.RevokedAtUtc == null, ct);
+            if (revokedOrGone)
+            {
+                return InvalidRefreshToken;
+            }
+
             await db.RefreshTokens
                 .Where(t => t.FamilyId == stored.FamilyId && t.RevokedAtUtc == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), ct);
@@ -93,10 +100,18 @@ public sealed partial class TokenService(
         }
 
         var now = clock.GetUtcNow().UtcDateTime;
-        await db.RefreshTokens
+        await RevokeFamilyAsync(familyId.Value, now, ct);
+
+        // A refresh of this family may have been in flight. Under read committed (Postgres's
+        // default) the first update waits for that refresh to commit but can't see the token it
+        // inserted, so revoke once more with a fresh statement that can.
+        await RevokeFamilyAsync(familyId.Value, now, ct);
+    }
+
+    private Task<int> RevokeFamilyAsync(Guid familyId, DateTime now, CancellationToken ct) =>
+        db.RefreshTokens
             .Where(t => t.FamilyId == familyId && t.RevokedAtUtc == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), ct);
-    }
 
     /// <summary>
     /// Deletes refresh token rows that can no longer do anything: expired ones and revoked ones.
