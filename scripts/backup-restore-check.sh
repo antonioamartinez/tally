@@ -2,8 +2,8 @@
 # Backs up the compose stack's Postgres database with pg_dump, restores the dump into a new
 # database on the same server and checks that every table came back with the same row count.
 # Run it with the stack up and some data in it, for example after scripts/smoke-test.sh.
-# It stops the app while it works, so nothing writes between the dump and the row counts, and
-# starts it again at the end.
+# It stops the app (the compose `web` service, the .NET app; `ui` is the nginx client) while it
+# works, so nothing writes between the dump and the row counts, and starts it again at the end.
 set -euo pipefail
 
 db=${DB_NAME:-tally}
