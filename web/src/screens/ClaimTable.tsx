@@ -25,7 +25,11 @@ export function ClaimTable({ claims, showSubmitter = false, actions, empty, tota
                         <th>Category</th>
                         <th className="num">Amount</th>
                         <th>Status</th>
-                        {actions && <th aria-label="Actions" />}
+                        {actions && (
+                            <th>
+                                <span className="visually-hidden">Actions</span>
+                            </th>
+                        )}
                     </tr>
                 </thead>
                 <tbody>

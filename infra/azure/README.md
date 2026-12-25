@@ -43,6 +43,18 @@ There are no users on a fresh database. Self-registration creates employees only
 
 `terraform destroy` removes everything it created, including the database. Azure keeps a deleted Flexible Server restorable for a few days, and the provider is set to delete the resource group even though Application Insights adds an alert rule to it that Terraform doesn't manage.
 
+## Rolling back a bad deploy
+
+A deploy here is `terraform apply -var image_tag=<tag>`, so a rollback is the same command with the last tag that worked:
+
+```bash
+terraform apply -var image_tag=v1
+```
+
+Pushed tags stay in the registry, so the old image is still there. The app runs in single revision mode, so the new revision with the old image replaces the bad one. Keep a note of which tag is live before each deploy; Terraform state holds only the current one.
+
+The database doesn't roll back with the image. Migrations run at startup and only go forward, so the old build starts against the newer schema. That works when the migration only added things (a table, a nullable column), which is how the existing ones are written. If a migration dropped or renamed something the old build reads, rolling back the image isn't enough: restore the server to a point before the deploy with Flexible Server's point-in-time restore (the portal or `az postgres flexible-server restore`), which keeps 7 days of backups here (`backup_retention_days` in `database.tf`). A restore creates a new server, so pointing the app at it means updating the connection string by hand; this configuration doesn't script that, and it hasn't been rehearsed against a live deployment. Anything written after the restore point is lost, so write migrations that only add, and remove old columns in a later release once nothing reads them.
+
 ## What costs money
 
 The PostgreSQL server bills for every hour it exists, whether or not anyone uses the app, and is the main fixed cost. The Basic registry has a daily charge. Log Analytics and Application Insights bill by data ingested. The container app scales to zero by default (`min_replicas = 0`) and Container Apps includes a monthly free allowance of compute, so an idle demo costs little there, at the price of a slow first request. Check the Azure pricing calculator for your region before applying.
