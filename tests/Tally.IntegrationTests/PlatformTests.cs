@@ -77,6 +77,20 @@ public sealed class PlatformTests(TallyAppFactory app) : IClassFixture<TallyAppF
     }
 
     [Fact]
+    public async Task A_rate_limited_api_request_answers_with_problem_details()
+    {
+        await using var limited = new TallyAppFactory { LoginPermitsPerMinute = 1 };
+        var client = limited.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        var body = new { email = "nobody@example.test", password = "whatever" };
+
+        await (await client.PostAsJsonAsync("/api/auth/token", body, ct)).ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
+        var response = await client.PostAsJsonAsync("/api/auth/token", body, ct);
+
+        await ShouldBeBareProblemAsync(response, HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
     public async Task An_unhandled_exception_is_a_500_problem_that_does_not_leak_the_exception()
     {
         var ct = TestContext.Current.CancellationToken;

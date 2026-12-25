@@ -2,6 +2,8 @@
 # Backs up the compose stack's Postgres database with pg_dump, restores the dump into a new
 # database on the same server and checks that every table came back with the same row count.
 # Run it with the stack up and some data in it, for example after scripts/smoke-test.sh.
+# It stops the app while it works, so nothing writes between the dump and the row counts, and
+# starts it again at the end.
 set -euo pipefail
 
 db=${DB_NAME:-tally}
@@ -13,9 +15,11 @@ psql() { docker compose exec -T -e PGOPTIONS="-c client_min_messages=warning" db
 cleanup() {
   rm -f "$dump"
   psql -d postgres -c "DROP DATABASE IF EXISTS $restored" >/dev/null || true
+  docker compose start web >/dev/null || true
 }
 trap cleanup EXIT
 
+docker compose stop web
 docker compose exec -T db pg_dump -U "$user" --format=custom "$db" >"$dump"
 echo "ok: backed up $db ($(wc -c <"$dump") bytes)"
 
@@ -37,6 +41,10 @@ if [ "$before" != "$after" ]; then
   diff <(echo "$before") <(echo "$after") >&2 || true
   exit 1
 fi
-# An empty database would match trivially, so insist that the restore carried real rows.
-echo "$after" | awk -F'|' '$1 == "Users" && $2 > 0 { found = 1 } END { exit !found }'
+# An empty database would match trivially, so insist that the restore carried real users and
+# claims. Users are seeded at startup; the claims come from the smoke test or real use.
+for table in Users ExpenseClaims; do
+  echo "$after" | awk -F'|' -v t="$table" '$1 == t && $2 > 0 { found = 1 } END { exit !found }' \
+    || { echo "No rows in $table after restore" >&2; exit 1; }
+done
 echo "ok: every table has the same row count after restore"

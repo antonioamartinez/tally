@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for the compose stack. Run it after `docker compose up -d --build`: it checks that
 # the built containers answer real requests end to end, through the same ports a browser uses.
+# Needs curl and jq.
 set -euo pipefail
 
 api=${API_URL:-http://localhost:8080}
@@ -14,10 +15,10 @@ done
 test "$(curl -fsS "$api/health")" = Healthy
 echo "ok: API is healthy"
 
-curl -fsS "$api/Account/Login" | grep -q "<form"
+grep -q "<form" <<<"$(curl -fsS "$api/Account/Login")"
 echo "ok: Razor Pages sign-in page renders"
 
-curl -fsS "$ui/" | grep -q 'id="root"'
+grep -q 'id="root"' <<<"$(curl -fsS "$ui/")"
 echo "ok: React client is served by nginx"
 
 status=$(curl -s -o /dev/null -w '%{http_code}' "$ui/api/claims")

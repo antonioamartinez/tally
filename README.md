@@ -12,7 +12,7 @@ The trade-offs are deliberate. Three projects instead of a full Clean Architectu
 
 ## How it is tested
 
-`dotnet test` runs 44 unit tests on the domain rules and 91 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One of them, a sign-out landing while a refresh is in flight, runs only on Postgres, because SQLite lets one writer in at a time and the race can't happen there. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands. Another walks every endpoint the app maps, API routes and Razor Pages alike, sends each one an anonymous request and fails if anything outside a short public list (sign-in, registration, refresh, sign-out, `/health`, the OpenAPI document, the home page and the account pages) answers instead of refusing, so a new endpoint can't ship without authorization.
+`dotnet test` runs 44 unit tests on the domain rules and 92 integration tests that start the real app in memory with `WebApplicationFactory` and talk to it over HTTP against a real database. By default that is in-memory SQLite. CI runs the integration suite a second time against a Postgres service container, because EF Core's in-memory provider has no constraints or concurrency tokens and would hide exactly the bugs worth catching. One of them, a sign-out landing while a refresh is in flight, runs only on Postgres, because SQLite lets one writer in at a time and the race can't happen there. One integration test makes a second reviewer act on a stale read after the first has approved, and checks that the service returns `claim.concurrent_update` (the API maps it to 409) and the first decision stands. Another walks every endpoint the app maps, API routes and Razor Pages alike, sends each one an anonymous request and fails if anything outside a short public list (sign-in, registration, refresh, sign-out, `/health`, the OpenAPI document, the home page and the account pages) answers instead of refusing, so a new endpoint can't ship without authorization.
 
 The web client has its own checks: ESLint with type-aware rules, Prettier, a strict TypeScript compile and Vitest tests that drive the screens through React Testing Library against a fake `fetch`, including the concurrent-review error path. An accessibility test runs axe-core over the sign-in screen, an employee's claims and the review queue and fails on any violation it can detect without a browser layout (labels, accessible names, roles, table structure; colour contrast needs a real browser and isn't checked).
 
@@ -49,12 +49,12 @@ docker compose up --build
 
 The Razor Pages UI and API are on http://localhost:8080 and the React client on http://localhost:3000, served by nginx, which proxies `/api` to the app. The demo users are the same. The compose file is for a laptop; its passwords and signing key are placeholders.
 
-CI then starts that compose stack and runs two scripts against it, which you can run the same way:
+CI then starts that compose stack and runs two scripts against it, which you can run the same way (they need curl and jq):
 
 ```bash
 docker compose up -d --build
 scripts/smoke-test.sh            # health, both UIs, sign-in, submit and list a claim through nginx
-scripts/backup-restore-check.sh  # pg_dump the database, restore it into a new one, compare row counts
+scripts/backup-restore-check.sh  # stop the app, pg_dump the database, restore it into a new one, compare row counts
 docker compose down -v
 ```
 
