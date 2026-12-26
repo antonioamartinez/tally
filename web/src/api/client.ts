@@ -90,7 +90,7 @@ export function createApiClient(options: ApiClientOptions) {
         refresh: (refreshToken: string) =>
             request<TokenResponse>("POST", "/api/auth/refresh", { refreshToken }, undefined, false),
         signOut: (refreshToken: string) =>
-            request<void>("POST", "/api/auth/sign-out", { refreshToken }, undefined, false),
+            request<undefined>("POST", "/api/auth/sign-out", { refreshToken }, undefined, false),
         me: () => request<UserResponse>("GET", "/api/auth/me"),
         listMyClaims: (params: { status?: ClaimStatus; page?: number; pageSize?: number } = {}) =>
             request<PagedResponse<ClaimResponse>>("GET", "/api/claims", undefined, params),
