@@ -80,8 +80,9 @@ describe("SessionProvider", () => {
         const { result } = renderHook(() => useSession(), { wrapper });
         await act(() => result.current.signIn("employee@tally.local", "tally-demo-password"));
 
-        act(() => {
+        await act(async () => {
             result.current.signOut();
+            await new Promise((resolve) => setTimeout(resolve, 0));
         });
 
         expect(result.current.user).toBeNull();
