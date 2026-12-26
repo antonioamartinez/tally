@@ -60,4 +60,53 @@ describe("SessionProvider", () => {
         expect(refreshed).toEqual([tokenResponse.refreshToken, tokenResponse.refreshToken]);
         expect(result.current.user).toBeNull();
     });
+
+    it("revokes the refresh token on the server when the user signs out", async () => {
+        const signedOut: { refreshToken: string; authorization: string | undefined }[] = [];
+        const fetch = fakeFetch({
+            "POST /api/auth/token": () => json(tokenResponse),
+            "GET /api/auth/me": () => json(employee),
+            "POST /api/auth/sign-out": (init) => {
+                signedOut.push({
+                    refreshToken: (JSON.parse(init.body as string) as { refreshToken: string }).refreshToken,
+                    authorization: (init.headers as Record<string, string>).authorization,
+                });
+                return new Response(null, { status: 204 });
+            },
+        });
+        const wrapper = ({ children }: { children: ReactNode }) => (
+            <SessionProvider fetchImpl={fetch}>{children}</SessionProvider>
+        );
+        const { result } = renderHook(() => useSession(), { wrapper });
+        await act(() => result.current.signIn("employee@tally.local", "tally-demo-password"));
+
+        act(() => {
+            result.current.signOut();
+        });
+
+        expect(result.current.user).toBeNull();
+        expect(signedOut).toEqual([{ refreshToken: tokenResponse.refreshToken, authorization: undefined }]);
+    });
+
+    it("signs out locally even when the sign-out request fails", async () => {
+        const fetch = fakeFetch({
+            "POST /api/auth/token": () => json(tokenResponse),
+            "GET /api/auth/me": () => json(employee),
+            "POST /api/auth/sign-out": () => Promise.reject(new TypeError("Failed to fetch")),
+        });
+        const wrapper = ({ children }: { children: ReactNode }) => (
+            <SessionProvider fetchImpl={fetch}>{children}</SessionProvider>
+        );
+        const { result } = renderHook(() => useSession(), { wrapper });
+        await act(() => result.current.signIn("employee@tally.local", "tally-demo-password"));
+
+        // Let the failed request settle, so an unhandled rejection would fail the test.
+        await act(async () => {
+            result.current.signOut();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        expect(result.current.user).toBeNull();
+        expect(fetch).toHaveBeenCalledWith("/api/auth/sign-out", expect.anything());
+    });
 });
