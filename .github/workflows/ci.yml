@@ -63,6 +63,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
       - name: Lint
         run: npm run lint
 
@@ -128,3 +131,22 @@ jobs:
         run: docker build -t tally:${{ github.sha }} .
       - name: Build web image
         run: docker build -t tally-web:${{ github.sha }} web
+
+      # The images above only prove they build. Run the whole stack and use it, then check that a
+      # pg_dump backup of what it wrote restores into a fresh database.
+      - name: Start the compose stack
+        run: docker compose up -d --build
+
+      - name: Smoke test
+        run: scripts/smoke-test.sh
+
+      - name: Back up and restore the database
+        run: scripts/backup-restore-check.sh
+
+      - name: Container logs
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop the compose stack
+        if: always()
+        run: docker compose down -v

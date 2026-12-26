@@ -121,6 +121,10 @@ if (httpsRedirect)
         branch => branch.UseHttpsRedirection());
 }
 
+// Responses the framework sends with no body (an unknown API route, the wrong method, a missing
+// token, a rate limit) get a problem details body too, so API clients see one error shape.
+app.UseWhen(http => http.Request.Path.StartsWithSegments("/api"), branch => branch.UseStatusCodePages());
+
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
