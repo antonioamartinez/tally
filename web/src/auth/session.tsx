@@ -35,7 +35,7 @@ export function SessionProvider({ children, fetchImpl }: { children: ReactNode; 
     const [tokens] = useState(createTokenStore);
     const [user, setUser] = useState<UserResponse | null>(null);
 
-    const signOut = useCallback(() => {
+    const clearSession = useCallback(() => {
         tokens.set(null, null);
         setUser(null);
     }, [tokens]);
@@ -45,7 +45,7 @@ export function SessionProvider({ children, fetchImpl }: { children: ReactNode; 
         let refreshing: Promise<boolean> | null = null;
         const client = createApiClient({
             getToken: tokens.get,
-            onUnauthorized: signOut,
+            onUnauthorized: clearSession,
             refreshSession: () => {
                 const refreshToken = tokens.getRefresh();
                 if (!refreshToken) return Promise.resolve(false);
@@ -71,7 +71,16 @@ export function SessionProvider({ children, fetchImpl }: { children: ReactNode; 
             ...(fetchImpl ? { fetch: fetchImpl } : {}),
         });
         return client;
-    }, [tokens, fetchImpl, signOut]);
+    }, [tokens, fetchImpl, clearSession]);
+
+    // The tokens are dropped first, so the page signs out at once even if the server can't be
+    // reached. The server then revokes every token from this sign-in, so a copy of the refresh
+    // token stops working too.
+    const signOut = useCallback(() => {
+        const refreshToken = tokens.getRefresh();
+        clearSession();
+        if (refreshToken) void api.signOut(refreshToken).catch(() => undefined);
+    }, [api, tokens, clearSession]);
 
     const signIn = useCallback(
         async (email: string, password: string) => {
